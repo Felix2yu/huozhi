@@ -635,13 +635,13 @@
 										{formatRelativeDate(dayGroup.date)}
 									</span>
 									<div class="text-xs text-muted-foreground tabular-nums">
-										<span class="text-[var(--color-income)]"
-											>+{formatMoney(dayGroup.day_income).replace('¥', '')}</span
-										>
+										<span class="text-[var(--color-income)]">
+											+{formatMoney(dayGroup.day_income).replace('¥', '')}
+										</span>
 										<span class="mx-1">/</span>
-										<span class="text-[var(--color-expense)]"
-											>-{formatMoney(dayGroup.day_expense).replace('¥', '')}</span
-										>
+										<span class="text-[var(--color-expense)]">
+											-{formatMoney(dayGroup.day_expense).replace('¥', '')}
+										</span>
 									</div>
 								</div>
 								<Card class="divide-y">
@@ -674,8 +674,9 @@
 														{#each highlightSegments(getCategoryName(tx), keyword) as seg, i (i)}
 															{#if seg.hit}<mark
 																	class="rounded bg-yellow-200 px-0.5 dark:bg-yellow-800"
-																	>{seg.text}</mark
-																>{:else}{seg.text}{/if}
+																>
+																	{seg.text}
+																</mark>{:else}{seg.text}{/if}
 														{/each}
 													</div>
 													{#if note}
@@ -683,8 +684,9 @@
 															{#each highlightSegments(note, keyword) as seg, i (i)}
 																{#if seg.hit}<mark
 																		class="rounded bg-yellow-200 px-0.5 dark:bg-yellow-800"
-																		>{seg.text}</mark
-																	>{:else}{seg.text}{/if}
+																	>
+																		{seg.text}
+																	</mark>{:else}{seg.text}{/if}
 															{/each}
 														</div>
 													{/if}
@@ -708,8 +710,9 @@
 														{#each highlightSegments(getAccountDisplay(tx), keyword) as seg, i (i)}
 															{#if seg.hit}<mark
 																	class="rounded bg-yellow-200 px-0.5 dark:bg-yellow-800"
-																	>{seg.text}</mark
-																>{:else}{seg.text}{/if}
+																>
+																	{seg.text}
+																</mark>{:else}{seg.text}{/if}
 														{/each}
 													</div>
 												</div>
@@ -816,11 +819,11 @@
 					{@const toAccountId = previewTx.to_account_id}
 					<div class="flex justify-between">
 						<span class="text-muted-foreground">转入账户</span>
-						<span
-							>{previewTx.to_account_name ||
+						<span>
+							{previewTx.to_account_name ||
 								appStore.accounts.find((a) => a.id === toAccountId)?.name ||
-								'—'}</span
-						>
+								'—'}
+						</span>
 					</div>
 				{/if}
 				{#if (previewTx.tags || []).length}

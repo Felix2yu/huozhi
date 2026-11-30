@@ -461,9 +461,9 @@
 			<div class="space-y-2">
 				<Label>金额</Label>
 				<div class="relative">
-					<span class="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
-						>{currencySymbol(currency)}</span
-					>
+					<span class="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground">
+						{currencySymbol(currency)}
+					</span>
 					<Input
 						class="h-12 pl-8 text-xl font-semibold tabular-nums"
 						type="number"
@@ -534,8 +534,9 @@
 					{#if fxMeta}
 						<div class="text-[11px] text-muted-foreground">
 							{fxMeta}
-							{#if ratesStore.stale}<span class="text-amber-600 dark:text-amber-400">· 已过期</span
-								>{/if}
+							{#if ratesStore.stale}<span class="text-amber-600 dark:text-amber-400">
+									· 已过期
+								</span>{/if}
 						</div>
 					{/if}
 				</div>
