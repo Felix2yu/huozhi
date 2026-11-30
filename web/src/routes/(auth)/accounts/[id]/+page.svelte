@@ -272,8 +272,9 @@
 						<div class="space-y-2">
 							<Label>信用额度</Label>
 							<div class="relative">
-								<span class="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground">¥</span
-								>
+								<span class="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground">
+									¥
+								</span>
 								<Input
 									class="pl-8"
 									type="number"

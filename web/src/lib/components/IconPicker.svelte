@@ -142,9 +142,9 @@
 							title={icon.name}
 						>
 							<img src={icon.url} alt={icon.name} class="h-8 w-8" />
-							<span class="w-full truncate text-center text-[10px] text-muted-foreground"
-								>{icon.name}</span
-							>
+							<span class="w-full truncate text-center text-[10px] text-muted-foreground">
+								{icon.name}
+							</span>
 						</button>
 					{/each}
 				</div>

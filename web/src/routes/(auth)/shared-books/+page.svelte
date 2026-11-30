@@ -212,8 +212,9 @@
 									{#if book.is_default}
 										<span
 											class="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-											>默认</span
 										>
+											默认
+										</span>
 									{/if}
 								</div>
 								<div class="truncate text-xs text-muted-foreground">
@@ -224,9 +225,9 @@
 								<span class="text-xs font-medium text-primary">当前</span>
 							{/if}
 							{#if book.is_shared}
-								<Badge variant="secondary"
-									>共享 · {book.role === 'editor' ? '可记账' : '只读'}</Badge
-								>
+								<Badge variant="secondary">
+									共享 · {book.role === 'editor' ? '可记账' : '只读'}
+								</Badge>
 							{/if}
 						</button>
 						<div class="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">

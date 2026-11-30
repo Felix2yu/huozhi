@@ -927,8 +927,10 @@
 											? 15
 											: key === 'lg'
 												? 17
-												: 19}px">Aa</span
+												: 19}px"
 								>
+									Aa
+								</span>
 								<span class="text-xs">{label}</span>
 							</button>
 						{/each}
@@ -967,9 +969,9 @@
 							<Button size="sm" onclick={handleChangePassword} disabled={pwdLoading}>
 								{pwdLoading ? '保存中...' : '保存'}
 							</Button>
-							<Button size="sm" variant="outline" onclick={() => (showChangePwd = false)}
-								>取消</Button
-							>
+							<Button size="sm" variant="outline" onclick={() => (showChangePwd = false)}>
+								取消
+							</Button>
 						</div>
 					</div>
 				{:else}
@@ -1072,10 +1074,11 @@
 		<Card>
 			<CardContent class="space-y-3 p-4">
 				<p class="text-xs text-muted-foreground">
-					<span class="font-medium text-foreground">只读</span
-					>密钥只能取数，给牵丝、幕间这类应用用；<span class="font-medium text-foreground"
-						>读写</span
-					>密钥还能通过 MCP 记账、改账、删账，给 AI 客户端用。
+					<span class="font-medium text-foreground">
+						只读
+					</span>密钥只能取数，给牵丝、幕间这类应用用；<span class="font-medium text-foreground">
+						读写
+					</span>密钥还能通过 MCP 记账、改账、删账，给 AI 客户端用。
 				</p>
 				{#if apiKeysLoading}
 					<div class="animate-pulse text-sm text-muted-foreground">加载中...</div>
@@ -1089,9 +1092,9 @@
 							<div class="rounded-lg border border-border p-3">
 								<div class="flex flex-wrap items-center gap-2">
 									<span class="text-sm font-medium">{k.name}</span>
-									<Badge variant={k.scope === 'write' ? 'default' : 'secondary'}
-										>{scopeLabel(k.scope)}</Badge
-									>
+									<Badge variant={k.scope === 'write' ? 'default' : 'secondary'}>
+										{scopeLabel(k.scope)}
+									</Badge>
 									{#if k.legacy}
 										<Badge variant="secondary">历史密钥</Badge>
 									{/if}
