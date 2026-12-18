@@ -1,6 +1,7 @@
 <script lang="ts">
 	import './app.css';
 	import ToastProvider from '#lib/components/ui/ToastProvider.svelte';
+	import ConfirmHost from '#lib/components/ui/ConfirmHost.svelte';
 	import { registerServiceWorker } from '#lib/pwa';
 	import { onMount } from 'svelte';
 
@@ -34,3 +35,4 @@
 
 {@render children()}
 <ToastProvider />
+<ConfirmHost />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { goto } from '$app/navigation';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
@@ -136,7 +137,12 @@
 
 	async function handleRemoveMember(member: any) {
 		if (!memberBook) return;
-		if (!confirm(`确定移除成员「${member.nickname || member.username || member.user_id}」？`))
+		if (
+			!(await confirmDialog(
+				`确定移除成员「${member.nickname || member.username || member.user_id}」？`,
+				{ title: '移除成员', danger: true, confirmText: '移除' }
+			))
+		)
 			return;
 		try {
 			await bookApi.removeMember(memberBook.id, member.id);
@@ -153,7 +159,14 @@
 			`确定删除账本「${book.name}」？\n\n` +
 			`该账本下的交易、账户、分类会一并删除，且不可撤销。\n` +
 			`如果只是想停用，建议改用「归档」。`;
-		if (!confirm(msg)) return;
+		if (
+			!(await confirmDialog(msg, {
+				title: '删除账本',
+				danger: true,
+				confirmText: '删除账本'
+			}))
+		)
+			return;
 		try {
 			await bookApi.removeWithOptions(book.id, { force: true });
 			hzToast.success('账本已删除');

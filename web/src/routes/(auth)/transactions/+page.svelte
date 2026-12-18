@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
@@ -247,7 +248,12 @@
 	}
 
 	async function handleDelete(tx: Transaction) {
-		if (!confirm(`确定删除「${tx.description || tx.merchant || '该笔'}」？删除后可在回收站恢复。`))
+		if (
+			!(await confirmDialog(
+				`确定删除「${tx.description || tx.merchant || '该笔'}」？删除后可在回收站恢复。`,
+				{ title: '删除交易', danger: true, confirmText: '删除' }
+			))
+		)
 			return;
 		try {
 			await txApi.remove(tx.id);
@@ -280,7 +286,14 @@
 
 	async function handleBatchDelete() {
 		if (selectedIds.length === 0) return;
-		if (!confirm(`确定删除选中的 ${selectedIds.length} 笔交易？`)) return;
+		if (
+			!(await confirmDialog(`确定删除选中的 ${selectedIds.length} 笔交易？`, {
+				title: '批量删除交易',
+				danger: true,
+				confirmText: '删除'
+			}))
+		)
+			return;
 		try {
 			const res: any = await txApi.batchRemove(selectedIds);
 			hzToastSuccess(`已删除 ${res?.deleted_count ?? selectedIds.length} 笔`);

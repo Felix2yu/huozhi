@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { onMount } from 'svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
@@ -208,7 +209,14 @@
 	}
 
 	async function handleDelete(item: Loan) {
-		if (!confirm(`确定删除该借贷记录？关联的资金流水将一并回滚。`)) return;
+		if (
+			!(await confirmDialog(`确定删除该借贷记录？关联的资金流水将一并回滚。`, {
+				title: '删除借贷记录',
+				danger: true,
+				confirmText: '删除'
+			}))
+		)
+			return;
 		try {
 			await loanApi.remove(item.id);
 			hzToast.success('已删除');

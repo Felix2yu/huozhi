@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -196,7 +197,14 @@
 		input.onchange = async (e) => {
 			const file = (e.target as HTMLInputElement).files?.[0];
 			if (!file) return;
-			if (!confirm('恢复将覆盖当前全部账本与流水（replace 模式），确定继续？')) return;
+			if (
+				!(await confirmDialog('恢复将覆盖当前全部账本与流水（replace 模式），确定继续？', {
+					title: '恢复备份',
+					danger: true,
+					confirmText: '覆盖恢复'
+				}))
+			)
+				return;
 			restoreLoading = true;
 			try {
 				const res = await ioApi.restore(file, 'replace');
@@ -244,11 +252,12 @@
 
 	// B9：清空全部业务数据（需二次输入密码，服务端先落安全快照）
 	async function handleClearData() {
-		const ok = confirm(
+		const ok = await confirmDialog(
 			'⚠️ 此操作非常危险，可能导致不可逆的数据丢失！\n\n' +
 				'将删除全部交易、账户、分类、标签、预算、周期、分期、报销、存钱计划数据。\n' +
 				'服务端会先保存一份安全快照，但恢复需要人工介入。\n\n' +
-				'确定继续？'
+				'确定继续？',
+			{ title: '清空全部业务数据', danger: true, confirmText: '继续清空' }
 		);
 		if (!ok) return;
 		const pwd = window.prompt('请输入登录密码以确认清空：');

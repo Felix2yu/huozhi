@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
 	import CardContent from '#lib/components/ui/CardContent.svelte';
@@ -154,7 +155,14 @@
 	async function handleDelete(budget: BudgetView) {
 		const catName =
 			appStore.categories.expense.find((c) => c.id === budget.category_id)?.name || '全部分类';
-		if (!confirm(`确定删除「${catName}」的预算？`)) return;
+		if (
+			!(await confirmDialog(`确定删除「${catName}」的预算？`, {
+				title: '删除预算',
+				danger: true,
+				confirmText: '删除'
+			}))
+		)
+			return;
 		try {
 			await budgetApi.remove(budget.id);
 			hzToast.success('已删除');

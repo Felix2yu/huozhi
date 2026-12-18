@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { goto } from '$app/navigation';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
@@ -383,8 +384,9 @@
 	}
 
 	async function handleDeleteKey(row: ApiKeyRow) {
-		const ok = confirm(
-			`吊销「${row.name}」？正在用这把密钥的客户端会立即失去访问权限，且无法恢复。`
+		const ok = await confirmDialog(
+			`吊销「${row.name}」？正在用这把密钥的客户端会立即失去访问权限，且无法恢复。`,
+			{ title: '吊销 API 密钥', danger: true, confirmText: '吊销' }
 		);
 		if (!ok) return;
 		keyBusyId = row.id;
@@ -529,11 +531,12 @@
 	// ===== 危险操作 =====
 	// 清空全部业务数据：账号保留，服务端先落安全快照（与 /data 页同一接口）
 	async function handleClearData() {
-		const ok = confirm(
+		const ok = await confirmDialog(
 			'⚠️ 此操作非常危险，可能导致不可逆的数据丢失！\n\n' +
 				'将删除全部交易、账户、分类、标签、预算、周期、分期、报销、存钱计划数据。\n' +
 				'服务端会先保存一份安全快照，但恢复需要人工介入。\n\n' +
-				'确定继续？'
+				'确定继续？',
+			{ title: '清空全部业务数据', danger: true, confirmText: '继续清空' }
 		);
 		if (!ok) return;
 		const pwd = window.prompt('请输入登录密码以确认清空：');

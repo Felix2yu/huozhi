@@ -32,6 +32,30 @@ beforeEach(() => {
 	vi.unstubAllGlobals();
 });
 
+// 标准 HTTP 核心统一通过 Response.text() 读取响应；旧版 json()-only mock 在这里补齐 text()。
+// 请求头按标准传输层契约以 Headers 传入，相关断言使用 Headers#get 而不是普通对象下标。
+type MockResponse = {
+	text?: () => Promise<string>;
+	json?: () => Promise<unknown>;
+};
+
+function stubFetch(fetchMock: ReturnType<typeof vi.fn>) {
+	const callMock = fetchMock as unknown as (
+		input: RequestInfo | URL,
+		init?: RequestInit
+	) => Promise<MockResponse>;
+	const wrapped = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+		const response = await callMock(input, init);
+		const json = response?.json;
+		if (response && typeof response.text !== 'function' && typeof json === 'function') {
+			response.text = async () => JSON.stringify(await json());
+		}
+		return response;
+	});
+	vi.stubGlobal('fetch', wrapped);
+	return wrapped;
+}
+
 import http, {
 	ApiError,
 	queueCount,
@@ -52,7 +76,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: { ok: true } })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		const result = await http.post('/auth/login', { username: 'x', password: 'y' });
 		expect(result).toEqual({ ok: true });
@@ -65,7 +89,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 400,
 			json: () => Promise.resolve({ code: 400, message: '参数错误' })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(http.post('/auth/register', {})).rejects.toThrow(/参数错误/);
 		expect(queueCount()).toBe(0);
@@ -77,7 +101,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 401,
 			json: () => Promise.resolve({ code: 401, message: '未授权' })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(http.get('/auth/me')).rejects.toBeInstanceOf(ApiError);
 		expect(queueCount()).toBe(0);
@@ -89,7 +113,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 500,
 			json: () => Promise.resolve({ code: 500, message: '内部错误' })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(http.post('/auth/register', {})).rejects.toThrow(/内部错误/);
 		expect(queueCount()).toBe(0);
@@ -97,7 +121,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 
 	it('网络断开（fetch 抛 TypeError）→ 入队', async () => {
 		const fetchMock = vi.fn().mockRejectedValue(new TypeError('NetworkError'));
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(http.post('/transactions', { amount: 100 })).rejects.toMatchObject({
 			code: ERR_OFFLINE_QUEUED
@@ -119,7 +143,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 					setTimeout(() => reject(new DOMException('aborted', 'AbortError')), 50);
 				})
 		);
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(
 			http.post('/transactions', { amount: 100 }, { timeout: 10 })
@@ -133,7 +157,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 502,
 			json: () => Promise.reject(new SyntaxError('Unexpected token < in JSON at position 0'))
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(http.post('/transactions', { amount: 100 })).rejects.toMatchObject({
 			code: ERR_BAD_RESPONSE
@@ -143,7 +167,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 
 	it('生成 API Key 失败 → 不入队（结果需当场展示，重放会作废旧 key）', async () => {
 		const fetchMock = vi.fn().mockRejectedValue(new TypeError('NetworkError'));
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		// 不入队，因此原始 TypeError 会原样抛出（而不是被替换成 OFFLINE_QUEUED）
 		await expect(http.post('/api-key/generate')).rejects.toThrow('NetworkError');
@@ -156,7 +180,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: {} })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await http.get('/api-key');
 		expect(fetchMock.mock.calls[0][0]).toBe('/api/api-key');
@@ -164,7 +188,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 
 	it('GET 请求 → 即使离线也不入队（只读操作）', async () => {
 		const fetchMock = vi.fn().mockRejectedValue(new TypeError('NetworkError'));
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(http.get('/transactions')).rejects.toThrow();
 		expect(queueCount()).toBe(0);
@@ -176,7 +200,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 1001, message: '用户名已存在' })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(http.post('/auth/register', {})).rejects.toThrow(/用户名已存在/);
 		expect(queueCount()).toBe(0);
@@ -188,7 +212,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: { updated: true } })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		const result = await http.put('/transactions/1', { amount: 100 });
 		expect(result).toEqual({ updated: true });
@@ -200,7 +224,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: null })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		const result = await http.delete('/transactions/1');
 		expect(result).toBeNull();
@@ -212,7 +236,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: [] })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await http.get('/transactions', { params: { type: 'expense', page: 1 } });
 		expect(fetchMock).toHaveBeenCalledWith(
@@ -241,7 +265,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: { patched: true } })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		const result = await http.patch('/transactions/1', { amount: 200 });
 		expect(result).toEqual({ patched: true });
@@ -253,7 +277,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: [] })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await http.get('/transactions', { params: {} });
 		const url = fetchMock.mock.calls[0][0] as string;
@@ -266,7 +290,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 401,
 			json: () => Promise.resolve({ code: 401, message: '未授权' })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn(() => 'token-123'),
 			setItem: vi.fn(),
@@ -295,12 +319,13 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: null })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await http.get('/test', { headers: { 'X-Custom': 'value' } });
-		const callHeaders = fetchMock.mock.calls[0][1].headers;
-		expect(callHeaders['X-Custom']).toBe('value');
-		expect(callHeaders['Content-Type']).toBe('application/json');
+		const callHeaders = fetchMock.mock.calls[0][1].headers as Headers;
+		expect(callHeaders).toBeInstanceOf(Headers);
+		expect(callHeaders.get('X-Custom')).toBe('value');
+		expect(callHeaders.get('Content-Type')).toBe('application/json');
 	});
 
 	it('GET请求不携带body', async () => {
@@ -309,7 +334,7 @@ describe('HTTP client - Bug #5 offline queue conditions', () => {
 			status: 200,
 			json: () => Promise.resolve({ code: 0, data: null })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await http.get('/test');
 		const callOptions = fetchMock.mock.calls[0][1];
@@ -335,7 +360,7 @@ describe('备份与恢复 API', () => {
 			ok: true,
 			json: async () => ({ code: 0, data })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(ioApi.createAutoBackup()).resolves.toEqual(data);
 		expect(fetchMock).toHaveBeenCalledWith('/api/io/auto-backups', {
@@ -377,16 +402,18 @@ describe('备份与恢复 API', () => {
 			status: 200,
 			json: async () => ({ code: 0, data })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await expect(ioApi.listAutoBackups()).resolves.toEqual(data);
 		expect(fetchMock).toHaveBeenCalledWith(
 			'/api/io/auto-backups',
 			expect.objectContaining({
 				method: 'GET',
-				headers: expect.objectContaining({ Authorization: 'Bearer backup-test-token' })
+				headers: expect.any(Headers)
 			})
 		);
+		const callHeaders = fetchMock.mock.calls[0][1].headers as Headers;
+		expect(callHeaders.get('Authorization')).toBe('Bearer backup-test-token');
 	});
 
 	it('下载编码文件名、携带认证并释放对象 URL', async () => {
@@ -397,7 +424,7 @@ describe('备份与恢复 API', () => {
 			headers: new Headers({ 'Content-Type': 'application/zip' }),
 			blob: async () => blob
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 		const createObjectURL = vi.fn(() => 'blob:backup');
 		const revokeObjectURL = vi.fn();
 		vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
@@ -447,7 +474,7 @@ describe('备份与恢复 API', () => {
 			ok: true,
 			json: async () => ({ code: 0, data: { imported: {} } })
 		});
-		vi.stubGlobal('fetch', fetchMock);
+		stubFetch(fetchMock);
 
 		await ioApi.restore(file, mode);
 		expect(fetchMock).toHaveBeenCalledWith(`/api/io/restore?mode=${mode}`, {

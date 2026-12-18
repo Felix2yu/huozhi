@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { onMount } from 'svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
@@ -89,7 +90,14 @@
 	}
 
 	async function handleDelete(tag: { id: number; name: string }) {
-		if (!confirm(`确定删除标签「${tag.name}」？\n删除后该标签将从所有交易中移除。`)) return;
+		if (
+			!(await confirmDialog(`确定删除标签「${tag.name}」？\n删除后该标签将从所有交易中移除。`, {
+				title: '删除标签',
+				danger: true,
+				confirmText: '删除'
+			}))
+		)
+			return;
 		try {
 			await tagApi.remove(tag.id);
 			hzToast.success('已删除');

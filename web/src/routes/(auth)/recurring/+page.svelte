@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { onMount } from 'svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
@@ -145,7 +146,14 @@
 	}
 
 	async function handleDelete(item: Recurring) {
-		if (!confirm(`确定删除「${item.name || item.description}」？`)) return;
+		if (
+			!(await confirmDialog(`确定删除「${item.name || item.description}」？`, {
+				title: '删除周期账单',
+				danger: true,
+				confirmText: '删除'
+			}))
+		)
+			return;
 		try {
 			await recurringApi.remove(item.id);
 			hzToast.success('已删除');

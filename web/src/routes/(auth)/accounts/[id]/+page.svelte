@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
@@ -144,7 +145,10 @@
 
 	async function handleArchive() {
 		if (
-			!confirm('归档后该账户将不再出现在「添加账单」的账户选择中，可随时在账户列表恢复。确定归档？')
+			!(await confirmDialog(
+				'归档后该账户将不再出现在「添加账单」的账户选择中，可随时在账户列表恢复。确定归档？',
+				{ title: '归档账户', confirmText: '归档' }
+			))
 		)
 			return;
 

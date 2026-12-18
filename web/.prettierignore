@@ -8,3 +8,6 @@ bun.lockb
 # Miscellaneous
 /static/
 /dist/
+
+# 标准 HTTP 副本由 .github/scripts/sync-web-preset.py 逐字节分发，不按本仓 Tab 风格重排。
+src/lib/api/http-client.ts

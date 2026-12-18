@@ -59,7 +59,8 @@ function stubFetchJson(data: unknown) {
 	const fetchMock = vi.fn().mockResolvedValue({
 		ok: true,
 		status: 200,
-		json: () => Promise.resolve({ code: 0, data })
+		json: () => Promise.resolve({ code: 0, data }),
+		text: () => Promise.resolve(JSON.stringify({ code: 0, data }))
 	});
 	vi.stubGlobal('fetch', fetchMock);
 	return fetchMock;

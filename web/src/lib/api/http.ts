@@ -1,9 +1,10 @@
 /**
- * HTTP 客户端 - fetch 封装
- * - 自动注入 token
- * - 统一错误处理
- * - 离线请求队列
+ * HTTP 客户端 - 标准传输核心 + huozhi 业务兼容层
+ * - 标准副本 http-client.ts 负责超时、外部信号合并、Response 读取与统一错误形状
+ * - 本模块保留 Bearer token、/api 前缀、{ code,message,data } envelope 与离线请求队列
  */
+
+import { ApiError as CoreApiError, createHttpClient, type ResponseContext } from './http-client';
 
 export interface ApiResp<T = unknown> {
 	code: number;
@@ -162,14 +163,43 @@ export class ApiError extends Error {
 	}
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-	const { params, timeout = DEFAULT_TIMEOUT, headers, ...rest } = options;
+function isEnvelope(value: unknown): value is ApiResp<unknown> {
+	return typeof value === 'object' && value !== null && 'code' in value;
+}
 
-	// 认证端点使用短超时，避免卡死页面
-	const isAuthEndpoint = path === '/auth/me' || path === '/api/auth/me';
-	const effectiveTimeout = isAuthEndpoint ? AUTH_TIMEOUT : timeout;
+function resolveErrorMessage(ctx: ResponseContext): string {
+	if (ctx.status === 401) return '登录已过期';
+	if (!ctx.jsonOk || !isEnvelope(ctx.json)) {
+		return '服务响应异常，请检查后端服务是否正常';
+	}
+	return ctx.json.message || '请求失败';
+}
 
-	// 构建 URL
+function resolveErrorCode(ctx: ResponseContext): number {
+	if (ctx.status === 401) return 401;
+	if (!ctx.jsonOk || !isEnvelope(ctx.json)) return ERR_BAD_RESPONSE;
+	return typeof ctx.json.code === 'number' ? ctx.json.code : ctx.status;
+}
+
+function normalizeEnvelope<T>(ctx: ResponseContext): T {
+	if (!ctx.jsonOk || !isEnvelope(ctx.json)) {
+		throw new ApiError(ERR_BAD_RESPONSE, '服务响应异常，请检查后端服务是否正常', ctx.status);
+	}
+	if (ctx.json.code !== 0) {
+		throw new ApiError(ctx.json.code, ctx.json.message || '请求失败', ctx.status);
+	}
+	return ctx.json.data as T;
+}
+
+const coreHttpClient = createHttpClient({
+	credentials: 'same-origin',
+	onUnauthorized: () => removeToken(),
+	resolveErrorMessage,
+	resolveErrorCode,
+	normalize: normalizeEnvelope
+});
+
+function buildUrl(path: string, params?: Record<string, unknown>): string {
 	// 必须用 '/api/'（带尾斜杠）判断：'/api-key' 同样满足 startsWith('/api')，
 	// 漏掉尾斜杠会让所有 /api-* 开头的请求拼成 /api-key 打到根路径，
 	// 命中后端 SPA fallback 返回 index.html，最终被误判成断网（详见 OFFLINE_QUEUED 事故）。
@@ -184,92 +214,94 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 		const qs = searchParams.toString();
 		if (qs) url += (url.includes('?') ? '&' : '?') + qs;
 	}
+	return url;
+}
 
-	// 构建 headers
+function buildHeaders(headers?: HeadersInit): Record<string, string> {
 	const finalHeaders: Record<string, string> = {
 		'Content-Type': 'application/json',
 		...(headers as Record<string, string>)
 	};
 	const token = getToken();
 	if (token) finalHeaders['Authorization'] = `Bearer ${token}`;
+	return finalHeaders;
+}
 
-	// 超时控制 + 外部（上层）取消。
-	// 后者是请求竞态治理的关键：列表页切换筛选条件时必须能掐掉上一个在途请求，
-	// 否则网络抖动会让旧响应的结果覆盖新条件的结果（详见 F-03）。
-	const external: AbortSignal | null = options.signal ?? null;
-	const controller = new AbortController();
-	const onExternalAbort = () => controller.abort(external?.reason);
-	if (external) {
-		if (external.aborted) controller.abort(external.reason);
-		else external.addEventListener('abort', onExternalAbort, { once: true });
-	}
-	let timedOut = false;
-	const timer = setTimeout(() => {
-		timedOut = true;
-		controller.abort();
-	}, effectiveTimeout);
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+	const { params, timeout = DEFAULT_TIMEOUT, headers, signal: external, ...rest } = options;
+
+	// 认证端点使用短超时，避免卡死页面
+	const isAuthEndpoint = path === '/auth/me' || path === '/api/auth/me';
+	const effectiveTimeout = isAuthEndpoint ? AUTH_TIMEOUT : timeout;
+	const url = buildUrl(path, params);
+	const finalHeaders = buildHeaders(headers);
+
+	let coreNetworkError: CoreApiError | null = null;
 
 	try {
-		const res = await fetch(url, {
+		return await coreHttpClient.request<T>(url, {
 			...rest,
 			headers: finalHeaders,
-			signal: controller.signal
+			timeoutMs: effectiveTimeout,
+			signal: external ?? undefined
 		});
-		clearTimeout(timer);
-
-		// 401 - 不做硬跳转，抛出错误让上层处理
-		if (res.status === 401) {
-			removeToken();
-			throw new ApiError(401, '登录已过期', res.status);
-		}
-
-		const data = (await res.json()) as ApiResp<T>;
-
-		// 业务错误
-		if (data.code !== 0) {
-			throw new ApiError(data.code, data.message || '请求失败', res.status);
-		}
-
-		return data.data as T;
 	} catch (err) {
-		clearTimeout(timer);
-		if (external) external.removeEventListener('abort', onExternalAbort);
-
-		// 被上层主动取消：既不是网络故障也不是业务错误，
-		// 绝不能入离线队列（否则一次筛选切换会凭空产生一串待同步请求）。
+		// 被上层主动取消：既不是网络故障也不是业务错误，绝不能入离线队列。
 		if (external?.aborted) {
 			throw new ApiError(ERR_ABORTED, 'ABORTED');
 		}
 
-		// 超时：请求**可能已经到达服务端并执行完毕**，只是响应没赶回来。
-		// 这种情况一旦入队重放就会造成重复写入（重复记一笔账），因此绝不能入队。
-		if (timedOut) {
-			throw new ApiError(
-				ERR_TIMEOUT,
-				`请求超时（${Math.round(effectiveTimeout / 1000)} 秒），请稍后重试`
-			);
-		}
-
-		// 响应体不是合法 JSON：多半是反向代理返回了 HTML 错误页，或后端压根没起来。
-		// 这属于服务端故障而非断网，入队只会把错误拖到恢复后再次爆发。
+		// 成功响应也必须是约定 JSON envelope；旧实现的 res.json() SyntaxError 映射保持不变。
 		if (err instanceof SyntaxError) {
 			throw new ApiError(ERR_BAD_RESPONSE, '服务响应异常，请检查后端服务是否正常');
 		}
 
-		// 离线写操作入队
-		// 只在真正的网络断开（fetch 抛出非 ApiError 的错误，或 navigator.onLine=false）时入队
-		// HTTP 4xx/5xx 错误是服务端正常返回的业务/状态错误，不入队
+		if (err instanceof ApiError) {
+			// normalize 中已按旧业务错误形状构造，直接保留。
+			throw err;
+		}
+
+		if (err instanceof CoreApiError) {
+			if (err.status === 0) {
+				if (err.code === 'TIMEOUT') {
+					throw new ApiError(
+						ERR_TIMEOUT,
+						`请求超时（${Math.round(effectiveTimeout / 1000)} 秒），请稍后重试`
+					);
+				}
+				if (err.code === 'ABORTED') {
+					throw new ApiError(ERR_ABORTED, 'ABORTED');
+				}
+				coreNetworkError = err;
+			} else {
+				throw new ApiError(
+					typeof err.code === 'number' ? err.code : Number(err.code ?? err.status),
+					err.message,
+					err.status
+				);
+			}
+		}
+
+		// 离线写操作入队。
+		// 只在真正的网络断开（fetch 抛出非 ApiError 的错误，或 navigator.onLine=false）时入队；
+		// HTTP 4xx/5xx 与业务 code != 0 是服务端正常返回，不应入队。
 		const isOffline = !isOnline();
-		const isNetworkError = !(err instanceof ApiError);
+		const isNetworkError = coreNetworkError !== null || !(err instanceof ApiError);
 		if ((isOffline || isNetworkError) && isMutating(options.method || 'GET') && isQueueable(url)) {
-			// 原始错误只进控制台，便于用 DevTools 区分「真断网」与「代理/证书/跨域」等伪离线
-			console.warn('[http] 请求失败，已暂存到离线队列：', url, err);
+			const failure = coreNetworkError ? new TypeError(coreNetworkError.message) : err;
+			// 原始错误只进控制台，便于用 DevTools 区分「真断网」与「代理/证书/跨域」等伪离线。
+			console.warn('[http] 请求失败，已暂存到离线队列：', url, failure);
 			enqueueOffline({
-				method: (options.method as any) || 'POST',
+				method: (options.method as QueueItem['method']) || 'POST',
 				url,
 				data: options.body ? JSON.parse(String(options.body)) : undefined
 			});
 			throw new ApiError(ERR_OFFLINE_QUEUED, '网络不可用，操作已暂存，恢复网络后会自动同步');
+		}
+
+		if (coreNetworkError) {
+			// 兼容旧调用方对原生 TypeError message/类型的依赖（如一次性 API Key 请求）。
+			throw new TypeError(coreNetworkError.message, { cause: err });
 		}
 
 		throw err;

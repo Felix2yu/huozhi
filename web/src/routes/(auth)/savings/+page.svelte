@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmDialog } from '#lib/components/ui/confirm-store.svelte';
 	import { onMount } from 'svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
@@ -149,7 +150,14 @@
 	}
 
 	async function handleDelete(plan: SavingPlan) {
-		if (!confirm(`确定删除计划「${plan.name}」？`)) return;
+		if (
+			!(await confirmDialog(`确定删除计划「${plan.name}」？`, {
+				title: '删除存钱计划',
+				danger: true,
+				confirmText: '删除'
+			}))
+		)
+			return;
 		try {
 			await savingApi.remove(plan.id);
 			hzToast.success('已删除');
