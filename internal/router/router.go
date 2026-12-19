@@ -64,6 +64,9 @@ func New(mode string, staticDir string) *gin.Engine {
 		MaxAge:           12 * time.Hour,
 	}))
 
+	// /healthz 是跨仓库统一探活入口（见 .github/docs/api-contract.md），/api/health 保留为别名。
+	r.GET("/healthz", handlers.HealthCheck)
+
 	api := r.Group("/api")
 	{
 		// 公开
