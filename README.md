@@ -34,7 +34,7 @@
 - **基准货币**：设置页 →「基准货币与汇率」，可配置基准货币、自动刷新开关与刷新间隔（6/12/24 小时）。
 - **数据源**：默认 `open.er-api.com`，失败自动回退到 `@fawazahmed0/currency-api` 公共镜像，均无需 API Key。
   全部失败时沿用上一次成功拉取的快照（界面标记「已过期」），不会让外币记账变成 0 折算。
-- **离线/离网部署**：`config.yaml` 里设 `fx.disabled: true`（或环境变量 `HZ_FX_DISABLED=true`）即可完全关闭拉取，
+- **离线/离网部署**：`config.yaml` 里设 `fx.disabled: true`（或环境变量 `HUOZHI_FX_DISABLED=true`）即可完全关闭拉取，
   此时仍可在记账表单手工填写汇率。
 - 相关配置：`fx.provider` / `fx.endpoint`（自建镜像）/ `fx.timeout_seconds` / `fx.refresh_interval_hours` /
   `fx.default_base` / `fx.symbols`。
@@ -223,7 +223,7 @@ docker exec huozhi /app/huozhi-server backup --format zip > huozhi-$(date +%F).z
   它是冷备份，恢复走上表的「放回数据卷」。
 - S3 后端（`s3.enabled`）下账单图片在对象存储里，本地目录没有文件可带，此时 `--format zip`
   的包里只有库快照（stderr 会说明这一点），图片需由 S3 侧单独备份。
-- **Postgres 部署不适用**：`HZ_DB_DRIVER=postgres` 时 `backup` 直接拒绝并非零退出（stdout 零字节），
+- **Postgres 部署不适用**：`HUOZHI_DB_DRIVER=postgres` 时 `backup` 直接拒绝并非零退出（stdout 零字节），
   这类部署请交给备份工具的 postgres provider 对着 Postgres 容器执行 `pg_dump`。
 - 日志一律走 stderr，stdout 只有产物字节，所以上面的重定向不需要额外处理。
 - 接入外部备份工具：`docker-compose.yml` 里已声明 `BACKUP_SQLITE_CMD: "/app/huozhi-server backup"`
@@ -232,10 +232,12 @@ docker exec huozhi /app/huozhi-server backup --format zip > huozhi-$(date +%F).z
 
 ---
 
+> 环境变量统一使用 `HUOZHI_` 前缀（AI 配置为 `HUOZHI_AI_*`）；历史 `HZ_*` 与无前缀 `AI_*` 仍作为兼容回退读取，`TZ`、`PUID`、`PGID` 等容器级变量保持原名。
+
 ## 数据安全
 
 - 密码使用 bcrypt（`golang.org/x/crypto`）
-- JWT 默认 7 天过期，`HZ_JWT_SECRET` Docker 首次启动会持久化生成随机值
+- JWT 默认 7 天过期，`HUOZHI_JWT_SECRET` Docker 首次启动会持久化生成随机值
 - 生产部署建议：外层反向代理（Nginx/Traefik 等）反代到容器 8080，并在其上开启 HTTPS、`client_max_body_size` 按需调大（导入 xlsx 含图片）、WebSocket（/api/ws）需透传 Upgrade 头
 
 ## 下一步 RoadMap

@@ -196,7 +196,7 @@ mcp:
   path: "/mcp"       # 可选，默认 /mcp（同时挂 /api/mcp）
 ```
 
-环境变量：`HZ_MCP_DISABLED=true` 关闭，`HZ_MCP_PATH=/custom` 改路径。
+环境变量：`HUOZHI_MCP_DISABLED=true` 关闭，`HUOZHI_MCP_PATH=/custom` 改路径。
 
 > 为什么用 `disabled` 而不是 `enabled`：大量既有部署的 `config.yaml` 里没有 `mcp` 段，
 > 若用 `enabled bool`，YAML 零值会被解析成 `false`，用户升级后新功能被静默关掉且毫无线索。

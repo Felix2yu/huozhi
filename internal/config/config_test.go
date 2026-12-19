@@ -115,3 +115,18 @@ func TestLoadEnvOverrides(t *testing.T) {
 		t.Fatal("port override failed")
 	}
 }
+
+func TestLoadPrefixedEnvTakesPrecedence(t *testing.T) {
+	t.Setenv("HUOZHI_PORT", "8888")
+	t.Setenv("HZ_PORT", "7777")
+	t.Setenv("HUOZHI_DB_DRIVER", "postgres")
+	t.Setenv("HZ_DB_DRIVER", "sqlite")
+	p := writeCfg(t)
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Port != "8888" || cfg.Database.Driver != "postgres" {
+		t.Fatalf("前缀环境变量应优先: port=%q driver=%q", cfg.Server.Port, cfg.Database.Driver)
+	}
+}

@@ -126,3 +126,31 @@ func TestAISmartRecordBadAmount(t *testing.T) {
 		t.Fatalf("expected 500 got %v %s", decode(t, w)["code"], w.Body.String())
 	}
 }
+
+func TestAIEnvPrefixedTakesPrecedence(t *testing.T) {
+	t.Setenv("HUOZHI_AI_ENABLED", "true")
+	t.Setenv("AI_ENABLED", "false")
+	t.Setenv("HUOZHI_AI_API_KEY", "prefixed-key")
+	t.Setenv("AI_API_KEY", "legacy-key")
+	t.Setenv("HUOZHI_AI_MODEL", "prefixed-model")
+	t.Setenv("AI_MODEL", "legacy-model")
+	_, tok, _ := registerRealUser(t)
+	w := do(authReq("GET", "/api/ai/status", tok, nil))
+	if w.Code != 200 {
+		t.Fatalf("status %d", w.Code)
+	}
+	body := decode(t, w)
+	data, _ := body["data"].(map[string]interface{})
+	if data == nil {
+		t.Fatalf("missing data: %s", w.Body.String())
+	}
+	if data["enabled"] != true {
+		t.Fatalf("enabled = %v, want true（前缀变量应优先）", data["enabled"])
+	}
+	if data["model"] != "prefixed-model" {
+		t.Fatalf("model = %v, want prefixed-model", data["model"])
+	}
+	if data["configured"] != true {
+		t.Fatalf("configured = %v, want true", data["configured"])
+	}
+}

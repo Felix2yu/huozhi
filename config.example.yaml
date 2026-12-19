@@ -32,7 +32,7 @@ jwt:
 # ========== MCP（AI 助手接入） ==========
 # 内置 MCP 服务端：接入后 AI 助手可用自然语言搜索 / 分析 / 增删改账单。
 # 默认启用（本段缺失即为启用）；设为 true 关闭，端点不再注册。
-# path 同时挂载 /mcp 与 /api/mcp 两个路径。环境变量：HZ_MCP_DISABLED / HZ_MCP_PATH
+# path 同时挂载 /mcp 与 /api/mcp 两个路径。环境变量：HUOZHI_MCP_DISABLED / HUOZHI_MCP_PATH
 mcp:
   disabled: false
   # path: "/mcp"
@@ -42,8 +42,8 @@ mcp:
 # disabled: true 用于完全离网部署（外币记账仍可手工填汇率，只是不再自动刷新）
 # provider: auto（依次尝试 er-api → currency-api）/ er-api / currency-api
 # symbols 留空则使用内置默认币种清单
-# 环境变量：HZ_FX_DISABLED / HZ_FX_PROVIDER / HZ_FX_ENDPOINT / HZ_FX_DEFAULT_BASE
-#          / HZ_FX_TIMEOUT_SECONDS / HZ_FX_REFRESH_HOURS / HZ_FX_SYMBOLS
+# 环境变量：HUOZHI_FX_DISABLED / HUOZHI_FX_PROVIDER / HUOZHI_FX_ENDPOINT / HUOZHI_FX_DEFAULT_BASE
+#          / HUOZHI_FX_TIMEOUT_SECONDS / HUOZHI_FX_REFRESH_HOURS / HUOZHI_FX_SYMBOLS
 fx:
   disabled: false
   provider: "auto"
@@ -53,7 +53,7 @@ fx:
   # symbols: ["CNY", "USD", "EUR", "HKD", "JPY", "GBP", "SGD"]
 
 # ========== 上传 ==========
-# 容器部署时可用环境变量 HZ_UPLOAD_PATH 覆盖 path（Docker 镜像已默认指向 /app/data/uploads）
+# 容器部署时可用环境变量 HUOZHI_UPLOAD_PATH 覆盖 path（Docker 镜像已默认指向 /app/data/uploads）
 upload:
   path: "./data/uploads"
   max_size_mb: 10

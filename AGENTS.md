@@ -78,5 +78,5 @@ CI 侧：`ci.yml` 的 `test` job 已设 `web-build-command`（先 `pnpm run chec
   mkdir -p internal/web/dist && cp -R web/build/. internal/web/dist/
   ```
 
-- 覆盖：配置 `server.static_dir`（或 `HZ_STATIC_DIR`）指向磁盘目录时以磁盘目录优先，
+- 覆盖：配置 `server.static_dir`（或 `HUOZHI_STATIC_DIR`）指向磁盘目录时以磁盘目录优先，
   可不重新编译就替换前端；目录不存在则自动回退内嵌产物。

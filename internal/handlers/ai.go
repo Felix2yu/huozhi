@@ -64,8 +64,16 @@ type aiStatusResponse struct {
 	Configured bool   `json:"configured"`
 }
 
+// aiEnv 读取 AI 配置：优先 HUOZHI_AI_<KEY>，兼容旧名 AI_<KEY>。
+func aiEnv(key string) string {
+	if v := os.Getenv("HUOZHI_AI_" + key); v != "" {
+		return v
+	}
+	return os.Getenv("AI_" + key)
+}
+
 func aiEnabled() bool {
-	v := strings.ToLower(os.Getenv("AI_ENABLED"))
+	v := strings.ToLower(aiEnv("ENABLED"))
 	if v == "true" {
 		return true
 	}
@@ -73,18 +81,18 @@ func aiEnabled() bool {
 		return false
 	}
 	// 自动检测
-	return os.Getenv("AI_API_KEY") != ""
+	return aiEnv("API_KEY") != ""
 }
 
 func aiModel() string {
-	if m := os.Getenv("AI_MODEL"); m != "" {
+	if m := aiEnv("MODEL"); m != "" {
 		return m
 	}
 	return "gpt-4o-mini"
 }
 
 func aiEndpoint() string {
-	if e := os.Getenv("AI_ENDPOINT"); e != "" {
+	if e := aiEnv("ENDPOINT"); e != "" {
 		return e
 	}
 	return "https://api.openai.com/v1/chat/completions"
@@ -95,14 +103,14 @@ func AIStatus(c *gin.Context) {
 	OK(c, aiStatusResponse{
 		Enabled:    aiEnabled(),
 		Model:      aiModel(),
-		Configured: os.Getenv("AI_API_KEY") != "",
+		Configured: aiEnv("API_KEY") != "",
 	})
 }
 
 // AIClassify 智能分类：根据描述推荐分类
 func AIClassify(c *gin.Context) {
 	if !aiEnabled() {
-		Fail(c, 503, "AI 未启用，请在服务器配置 AI_API_KEY")
+		Fail(c, 503, "AI 未启用，请在服务器配置 HUOZHI_AI_API_KEY（旧名 AI_API_KEY 仍兼容）")
 		return
 	}
 	uid := middleware.GetUID(c)
@@ -141,7 +149,7 @@ func AIClassify(c *gin.Context) {
 // AISmartRecord 智能记账：自然语言转结构化交易
 func AISmartRecord(c *gin.Context) {
 	if !aiEnabled() {
-		Fail(c, 503, "AI 未启用，请在服务器配置 AI_API_KEY")
+		Fail(c, 503, "AI 未启用，请在服务器配置 HUOZHI_AI_API_KEY（旧名 AI_API_KEY 仍兼容）")
 		return
 	}
 	uid := middleware.GetUID(c)
@@ -300,9 +308,9 @@ func doAISmartRecord(text string, categories []models.Category, accounts []model
 
 // callLLM 调用 OpenAI 兼容接口
 func callLLM(system, user string, out interface{}) error {
-	apiKey := os.Getenv("AI_API_KEY")
+	apiKey := aiEnv("API_KEY")
 	if apiKey == "" {
-		return fmt.Errorf("AI_API_KEY 未配置")
+		return fmt.Errorf("HUOZHI_AI_API_KEY 未配置")
 	}
 
 	body := map[string]interface{}{

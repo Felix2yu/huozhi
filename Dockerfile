@@ -18,7 +18,7 @@ LABEL description="Huozhi Personal Finance App (Go + SvelteKit 单进程)"
 
 ENV TZ=Asia/Shanghai \
     GIN_MODE=release \
-    HZ_UPLOAD_PATH=/app/data/uploads \
+    HUOZHI_UPLOAD_PATH=/app/data/uploads \
     APP_DATA_DIR=/app/data
 
 RUN mkdir -p /app/data
@@ -36,7 +36,7 @@ COPY config.example.yaml /app/config.yaml
 COPY --chmod=755 scripts/docker-entrypoint.sh /app/entrypoint.sh
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/api/health >/dev/null || exit 1
+  CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
 
 EXPOSE 8080
 VOLUME ["/app/data"]

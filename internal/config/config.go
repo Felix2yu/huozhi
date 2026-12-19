@@ -107,6 +107,19 @@ type UploadConfig struct {
 	CleanupIntervalMinutes int    `yaml:"cleanup_interval_minutes"` // 孤儿自动清理周期（分钟），默认 360（6 小时），0=关闭自动清理
 }
 
+// lookupEnv 读取应用配置环境变量：优先 HUOZHI_<KEY>，兼容历史前缀 HZ_<KEY>。
+func lookupEnv(key string) (string, bool) {
+	if v, ok := os.LookupEnv("HUOZHI_" + key); ok {
+		return v, true
+	}
+	return os.LookupEnv("HZ_" + key)
+}
+
+func getEnv(key string) string {
+	v, _ := lookupEnv(key)
+	return v
+}
+
 var AppConfig *Config
 
 func Load(configPath string) (*Config, error) {
@@ -121,85 +134,85 @@ func Load(configPath string) (*Config, error) {
 	}
 
 	// 环境变量覆盖
-	if v := os.Getenv("HZ_DB_DRIVER"); v != "" {
+	if v := getEnv("DB_DRIVER"); v != "" {
 		cfg.Database.Driver = v
 	}
-	if v := os.Getenv("HZ_DB_DSN"); v != "" {
+	if v := getEnv("DB_DSN"); v != "" {
 		if cfg.Database.Driver == "sqlite" {
 			cfg.Database.File = v
 		} else {
 			cfg.Database.Name = v
 		}
 	}
-	if v := os.Getenv("HZ_JWT_SECRET"); v != "" {
+	if v := getEnv("JWT_SECRET"); v != "" {
 		cfg.JWT.Secret = v
 	}
-	if v := os.Getenv("HZ_PORT"); v != "" {
+	if v := getEnv("PORT"); v != "" {
 		cfg.Server.Port = v
 	}
-	if v := os.Getenv("HZ_STATIC_DIR"); v != "" {
+	if v := getEnv("STATIC_DIR"); v != "" {
 		cfg.Server.StaticDir = v
 	}
 
 	// S3 配置环境变量覆盖（便于容器/生产部署，无需修改配置文件）
 	for key, target := range map[string]*bool{
-		"HZ_S3_ENABLED": &cfg.S3.Enabled,
-		"HZ_S3_USE_SSL": &cfg.S3.UseSSL,
+		"S3_ENABLED": &cfg.S3.Enabled,
+		"S3_USE_SSL": &cfg.S3.UseSSL,
 	} {
-		if v, ok := os.LookupEnv(key); ok {
+		if v, ok := lookupEnv(key); ok {
 			b, err := strconv.ParseBool(v)
 			if err != nil {
-				return nil, fmt.Errorf("%s: %w", key, err)
+				return nil, fmt.Errorf("HUOZHI_%s: %w", key, err)
 			}
 			*target = b
 		}
 	}
-	if v, ok := os.LookupEnv("HZ_S3_FORCE_PATH_STYLE"); ok {
+	if v, ok := lookupEnv("S3_FORCE_PATH_STYLE"); ok {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
-			return nil, fmt.Errorf("HZ_S3_FORCE_PATH_STYLE: %w", err)
+			return nil, fmt.Errorf("HUOZHI_S3_FORCE_PATH_STYLE: %w", err)
 		}
 		cfg.S3.ForcePathStyle = &b
 	}
-	if v, ok := os.LookupEnv("HZ_S3_ENDPOINT"); ok {
+	if v, ok := lookupEnv("S3_ENDPOINT"); ok {
 		cfg.S3.Endpoint = v
 	}
-	if v := os.Getenv("HZ_S3_REGION"); v != "" {
+	if v := getEnv("S3_REGION"); v != "" {
 		cfg.S3.Region = v
 	}
-	if v := os.Getenv("HZ_S3_BUCKET"); v != "" {
+	if v := getEnv("S3_BUCKET"); v != "" {
 		cfg.S3.Bucket = v
 	}
-	if v, ok := os.LookupEnv("HZ_S3_PREFIX"); ok {
+	if v, ok := lookupEnv("S3_PREFIX"); ok {
 		cfg.S3.Prefix = v
 	}
-	if v, ok := os.LookupEnv("HZ_S3_ACCESS_KEY"); ok {
+	if v, ok := lookupEnv("S3_ACCESS_KEY"); ok {
 		cfg.S3.AccessKey = v
 	}
-	if v, ok := os.LookupEnv("HZ_S3_SECRET_KEY"); ok {
+	if v, ok := lookupEnv("S3_SECRET_KEY"); ok {
 		cfg.S3.SecretKey = v
 	}
-	if v, ok := os.LookupEnv("HZ_BACKUP_PATH"); ok {
+	if v, ok := lookupEnv("BACKUP_PATH"); ok {
 		cfg.Backup.Path = v
 	}
 
 	// 上传/孤儿清理配置环境变量覆盖
-	if v := os.Getenv("HZ_UPLOAD_PATH"); v != "" {
+	if v := getEnv("UPLOAD_PATH"); v != "" {
 		cfg.Upload.Path = v
 	}
-	if v := os.Getenv("HZ_UPLOAD_ORPHAN_GRACE_MINUTES"); v != "" {
+	if v := getEnv("UPLOAD_ORPHAN_GRACE_MINUTES"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.Upload.OrphanGraceMinutes = n
 		}
 	}
-	if v := os.Getenv("HZ_UPLOAD_CLEANUP_INTERVAL_MINUTES"); v != "" {
+	if v := getEnv("UPLOAD_CLEANUP_INTERVAL_MINUTES"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.Upload.CleanupIntervalMinutes = n
 		}
 	}
 
 	// 汇率配置环境变量覆盖（离网部署可整体关闭）
-	if v := os.Getenv("HZ_FX_DISABLED"); v != "" {
+	if v := getEnv("FX_DISABLED"); v != "" {
 		switch v {
 		case "true", "1", "on", "yes":
 			cfg.Fx.Disabled = true
@@ -207,26 +220,26 @@ func Load(configPath string) (*Config, error) {
 			cfg.Fx.Disabled = false
 		}
 	}
-	if v := os.Getenv("HZ_FX_PROVIDER"); v != "" {
+	if v := getEnv("FX_PROVIDER"); v != "" {
 		cfg.Fx.Provider = v
 	}
-	if v := os.Getenv("HZ_FX_ENDPOINT"); v != "" {
+	if v := getEnv("FX_ENDPOINT"); v != "" {
 		cfg.Fx.Endpoint = v
 	}
-	if v := os.Getenv("HZ_FX_DEFAULT_BASE"); v != "" {
+	if v := getEnv("FX_DEFAULT_BASE"); v != "" {
 		cfg.Fx.DefaultBase = v
 	}
-	if v := os.Getenv("HZ_FX_TIMEOUT_SECONDS"); v != "" {
+	if v := getEnv("FX_TIMEOUT_SECONDS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			cfg.Fx.TimeoutSeconds = n
 		}
 	}
-	if v := os.Getenv("HZ_FX_REFRESH_HOURS"); v != "" {
+	if v := getEnv("FX_REFRESH_HOURS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			cfg.Fx.RefreshIntervalHours = n
 		}
 	}
-	if v := os.Getenv("HZ_FX_SYMBOLS"); v != "" {
+	if v := getEnv("FX_SYMBOLS"); v != "" {
 		parts := strings.Split(v, ",")
 		list := make([]string, 0, len(parts))
 		for _, p := range parts {
@@ -239,8 +252,8 @@ func Load(configPath string) (*Config, error) {
 		}
 	}
 
-	// MCP 开关：默认启用，HZ_MCP_DISABLED=true 关闭
-	if v := os.Getenv("HZ_MCP_DISABLED"); v != "" {
+	// MCP 开关：默认启用，HUOZHI_MCP_DISABLED=true 关闭
+	if v := getEnv("MCP_DISABLED"); v != "" {
 		switch v {
 		case "true", "1", "on", "yes":
 			cfg.MCP.Disabled = true
@@ -248,7 +261,7 @@ func Load(configPath string) (*Config, error) {
 			cfg.MCP.Disabled = false
 		}
 	}
-	if v := os.Getenv("HZ_MCP_PATH"); v != "" {
+	if v := getEnv("MCP_PATH"); v != "" {
 		cfg.MCP.Path = v
 	}
 
