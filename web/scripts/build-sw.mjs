@@ -45,6 +45,8 @@ const { count, size, warnings } = await generateSW({
 			handler: 'NetworkFirst',
 			options: {
 				cacheName: 'hz-api-cache',
+				// 弱网/服务挂起时 6 秒内回退缓存，避免整页长期停在加载态
+				networkTimeoutSeconds: 6,
 				expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 7 },
 				cacheableResponse: { statuses: [0, 200] }
 			}

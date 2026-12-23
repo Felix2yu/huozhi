@@ -1,9 +1,51 @@
 /** 全局应用状态 - Svelte 5 runes */
-import { http } from '#lib/api/http';
+import {
+	http,
+	ApiError,
+	ERR_ABORTED,
+	ERR_OFFLINE_QUEUED,
+	ERR_TIMEOUT
+} from '#lib/api/http';
 import { privacyStore } from '#lib/stores/privacy';
 import type { User, BookView, Category, Tag, Account } from '#lib/types';
 
 const BOOK_ID_KEY = 'hz_book_id';
+const USER_CACHE_KEY = 'hz_user';
+
+function persistUser(u: User | null): void {
+	if (typeof localStorage === 'undefined') return;
+	try {
+		if (u) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
+		else localStorage.removeItem(USER_CACHE_KEY);
+	} catch {
+		/* localStorage 不可用时忽略 */
+	}
+}
+
+function readCachedUser(): User | null {
+	if (typeof localStorage === 'undefined') return null;
+	try {
+		const raw = localStorage.getItem(USER_CACHE_KEY);
+		return raw ? (JSON.parse(raw) as User) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** 断网/超时/请求被取消属于「连不上」，不应据此清掉本地登录态。 */
+function isNetworkFailure(e: unknown): boolean {
+	if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+	if (e instanceof TypeError) return true;
+	if (e instanceof ApiError) {
+		return (
+			e.status === 0 ||
+			e.code === ERR_TIMEOUT ||
+			e.code === ERR_ABORTED ||
+			e.code === ERR_OFFLINE_QUEUED
+		);
+	}
+	return false;
+}
 
 // ===== 状态 =====
 let user = $state<User | null>(null);
@@ -42,6 +84,7 @@ function setTokenAndAuth(newToken: string, u: User) {
 	token = newToken;
 	user = u;
 	isAuth = true;
+	persistUser(u);
 }
 
 function logout() {
@@ -49,6 +92,7 @@ function logout() {
 	token = null;
 	user = null;
 	isAuth = false;
+	persistUser(null);
 	books = [];
 	currentBookId = 0;
 	bookPrefApplied = false; // 下次登录重新应用默认账本偏好
@@ -62,10 +106,23 @@ async function checkAuth(): Promise<boolean> {
 	try {
 		const u = await http.get<User>('/auth/me');
 		user = u;
+		persistUser(u);
 		// 隐私模式以服务端为准（多设备间保持一致）
 		privacyStore.hydrate(u.hide_amounts);
 		return true;
-	} catch {
+	} catch (e) {
+		// 只有明确的 401/登录失效才清会话；离线或服务暂不可用时保留本地登录态，
+		// 让页面用 Service Worker 缓存的只读数据继续工作，恢复联网后自动校正。
+		const unauthorized =
+			e instanceof ApiError && (e.status === 401 || e.code === 401);
+		if (!unauthorized && isNetworkFailure(e)) {
+			const cached = readCachedUser();
+			if (cached) {
+				user = cached;
+				privacyStore.hydrate(cached.hide_amounts);
+			}
+			return true;
+		}
 		logout();
 		return false;
 	}

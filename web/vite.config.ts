@@ -89,6 +89,7 @@ export default defineConfig({
 						handler: 'NetworkFirst',
 						options: {
 							cacheName: 'hz-api-cache',
+							networkTimeoutSeconds: 6,
 							expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 7 },
 							cacheableResponse: { statuses: [0, 200] }
 						}
