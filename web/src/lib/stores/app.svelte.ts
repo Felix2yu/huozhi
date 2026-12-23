@@ -1,11 +1,5 @@
 /** 全局应用状态 - Svelte 5 runes */
-import {
-	http,
-	ApiError,
-	ERR_ABORTED,
-	ERR_OFFLINE_QUEUED,
-	ERR_TIMEOUT
-} from '#lib/api/http';
+import { http, ApiError, ERR_ABORTED, ERR_OFFLINE_QUEUED, ERR_TIMEOUT } from '#lib/api/http';
 import { privacyStore } from '#lib/stores/privacy';
 import type { User, BookView, Category, Tag, Account } from '#lib/types';
 
@@ -113,8 +107,7 @@ async function checkAuth(): Promise<boolean> {
 	} catch (e) {
 		// 只有明确的 401/登录失效才清会话；离线或服务暂不可用时保留本地登录态，
 		// 让页面用 Service Worker 缓存的只读数据继续工作，恢复联网后自动校正。
-		const unauthorized =
-			e instanceof ApiError && (e.status === 401 || e.code === 401);
+		const unauthorized = e instanceof ApiError && (e.status === 401 || e.code === 401);
 		if (!unauthorized && isNetworkFailure(e)) {
 			const cached = readCachedUser();
 			if (cached) {
