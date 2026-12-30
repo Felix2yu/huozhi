@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"huozhi/internal/database"
@@ -73,42 +72,22 @@ func newTestServer(t *testing.T) *Server {
 	return s
 }
 
-// call 走一遍完整的 JSON-RPC 分发链路，返回工具结果
+// call 经官方 SDK 的 Streamable HTTP 链路调用工具，返回结构化结果
 func call(t *testing.T, s *Server, uid uint, name string, args map[string]any) (any, error) {
 	t.Helper()
-	params, err := json.Marshal(CallToolParams{Name: name, Arguments: args})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(Request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "tools/call", Params: params})
-	if err != nil {
-		t.Fatal(err)
-	}
 	// 工具调用默认按「读写」执行：这些用例覆盖的是业务逻辑本身，
 	// 权限收口另有 scope_test.go 专门验证。
-	payload, ok, err := s.HandleBytes(WithScope(context.Background(), models.ScopeWrite), uid, raw)
-	if err != nil {
-		t.Fatalf("HandleBytes: %v", err)
+	res := callToolRPC(t, s, uid, models.ScopeWrite, name, args)
+	if res.IsError {
+		return nil, fmt.Errorf("%s", res.text())
 	}
-	if !ok {
-		t.Fatal("expected response")
+	var data any
+	if len(res.StructuredContent) > 0 && string(res.StructuredContent) != "null" {
+		if err := json.Unmarshal(res.StructuredContent, &data); err != nil {
+			t.Fatalf("unmarshal structuredContent: %v", err)
+		}
 	}
-	var resp Response
-	if err := json.Unmarshal(payload, &resp); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if resp.Error != nil {
-		t.Fatalf("rpc error: %+v", resp.Error)
-	}
-	var result CallToolResult
-	b, _ := json.Marshal(resp.Result)
-	if err := json.Unmarshal(b, &result); err != nil {
-		t.Fatalf("unmarshal result: %v", err)
-	}
-	if result.IsError {
-		return nil, fmt.Errorf("%s", result.Content[0].Text)
-	}
-	return result.StructuredContent, nil
+	return data, nil
 }
 
 // mustMap 把结果断言为 map
@@ -140,25 +119,39 @@ func TestNegotiateProtocolVersion(t *testing.T) {
 
 func TestInitializeHandshake(t *testing.T) {
 	s := newTestServer(t)
-	params, _ := json.Marshal(map[string]any{"protocolVersion": "2025-03-26", "clientInfo": map[string]any{"name": "test"}})
-	raw, _ := json.Marshal(Request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "initialize", Params: params})
-	payload, ok, err := s.HandleBytes(context.Background(), 1, raw)
-	if err != nil || !ok {
-		t.Fatalf("initialize failed: %v", err)
+	raw := rpcRequest(t, "initialize", map[string]any{
+		"protocolVersion": "2025-03-26",
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "test", "version": "1"},
+	})
+	w, env := runRPC(t, s, 1, models.ScopeWrite, raw)
+	if w.Code != 200 {
+		t.Fatalf("initialize status=%d body=%s", w.Code, w.Body.String())
 	}
-	var resp Response
-	_ = json.Unmarshal(payload, &resp)
-	b, _ := json.Marshal(resp.Result)
-	var init InitializeResult
-	_ = json.Unmarshal(b, &init)
+	if env.Error != nil {
+		t.Fatalf("initialize rpc error: %+v", env.Error)
+	}
+	var init struct {
+		ProtocolVersion string `json:"protocolVersion"`
+		ServerInfo      struct {
+			Name    string `json:"name"`
+			Title   string `json:"title"`
+			Version string `json:"version"`
+		} `json:"serverInfo"`
+		Capabilities map[string]any `json:"capabilities"`
+		Instructions string         `json:"instructions"`
+	}
+	if err := json.Unmarshal(env.Result, &init); err != nil {
+		t.Fatalf("unmarshal initialize result: %v", err)
+	}
 	if init.ProtocolVersion != "2025-03-26" {
 		t.Errorf("protocolVersion = %s", init.ProtocolVersion)
 	}
 	if init.ServerInfo.Name != ServerName {
 		t.Errorf("serverInfo.name = %s", init.ServerInfo.Name)
 	}
-	if init.Capabilities.Tools == nil {
-		t.Error("capabilities.tools missing")
+	if init.Capabilities["tools"] == nil {
+		t.Errorf("capabilities.tools missing: %v", init.Capabilities)
 	}
 	if !strings.Contains(init.Instructions, "元") {
 		t.Error("instructions 应说明金额单位")
@@ -167,52 +160,54 @@ func TestInitializeHandshake(t *testing.T) {
 
 func TestToolsListCount(t *testing.T) {
 	s := newTestServer(t)
-	raw, _ := json.Marshal(Request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "tools/list"})
 	// 注册表完整性用读写权限看全量清单；scope 过滤另有 scope_test.go 覆盖
-	payload, _, _ := s.HandleBytes(WithScope(context.Background(), models.ScopeWrite), 1, raw)
-	var resp Response
-	_ = json.Unmarshal(payload, &resp)
-	b, _ := json.Marshal(resp.Result)
-	var list ListToolsResult
-	_ = json.Unmarshal(b, &list)
-	if len(list.Tools) != len(toolHandlers) {
-		t.Fatalf("tools = %d, handlers = %d（有工具没有绑定实现）", len(list.Tools), len(toolHandlers))
+	tools := listToolsFor(t, s, 1, models.ScopeWrite)
+	if len(tools) != len(toolHandlers) {
+		t.Fatalf("tools = %d, handlers = %d（有工具没有绑定实现）", len(tools), len(toolHandlers))
 	}
-	for _, tool := range list.Tools {
-		if tool.InputSchema.Type != "object" {
-			t.Errorf("%s: inputSchema.type = %q", tool.Name, tool.InputSchema.Type)
+	for _, tool := range tools {
+		typ, _ := tool.InputSchema["type"].(string)
+		if typ != "object" {
+			t.Errorf("%s: inputSchema.type = %q", tool.Name, typ)
 		}
 		if tool.Description == "" {
 			t.Errorf("%s: description 为空", tool.Name)
+		}
+		if tool.Annotations == nil {
+			t.Errorf("%s: annotations 缺失", tool.Name)
+			continue
+		}
+		ro, _ := tool.Annotations["readOnlyHint"].(bool)
+		spec, _, _ := s.toolSpec(tool.Name)
+		if ro != !toolRequiresWrite(spec) {
+			t.Errorf("%s: readOnlyHint=%v 与工具读写属性不一致", tool.Name, ro)
 		}
 	}
 }
 
 func TestNotificationHasNoResponse(t *testing.T) {
 	s := newTestServer(t)
-	raw := []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
-	_, ok, err := s.HandleBytes(context.Background(), 1, raw)
-	if err != nil {
-		t.Fatal(err)
+	w, env := runRPC(t, s, 1, models.ScopeWrite, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	if w.Code != 202 {
+		t.Fatalf("通知应回 202，got %d body=%s", w.Code, w.Body.String())
 	}
-	if ok {
-		t.Error("通知不应产生响应体")
+	if w.Body.Len() != 0 {
+		t.Errorf("通知不应有响应体，got %q", w.Body.String())
+	}
+	if env.Error != nil {
+		t.Errorf("通知不应有错误: %+v", env.Error)
 	}
 }
 
 func TestUnknownToolReturnsToolError(t *testing.T) {
 	s := newTestServer(t)
 	// 未知工具必须以 isError 结果返回，让模型看到提示后自行纠正
-	params, _ := json.Marshal(CallToolParams{Name: "no_such_tool"})
-	raw, _ := json.Marshal(Request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "tools/call", Params: params})
-	payload, _, _ := s.HandleBytes(context.Background(), 1, raw)
-	var resp Response
-	_ = json.Unmarshal(payload, &resp)
-	b, _ := json.Marshal(resp.Result)
-	var res CallToolResult
-	_ = json.Unmarshal(b, &res)
+	res := callToolRPC(t, s, 1, models.ScopeWrite, "no_such_tool", nil)
 	if !res.IsError {
 		t.Error("未知工具应返回 isError=true")
+	}
+	if !strings.Contains(res.text(), "search_transactions") {
+		t.Errorf("未知工具错误应列出可用工具，got %q", res.text())
 	}
 }
 

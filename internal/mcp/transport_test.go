@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"huozhi/internal/database"
 	"huozhi/internal/middleware"
 	"huozhi/internal/models"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // newMCPEngine 搭一个只挂 MCP 端点的最小 gin 引擎（含鉴权中间件）
@@ -38,6 +40,17 @@ func apiKeyOf(t *testing.T, uid uint) string {
 	return *u.APIKey
 }
 
+// readKeyOf 为指定用户建一把只读 API 密钥（64 位十六进制）
+func readKeyOf(t *testing.T, uid uint, seed string) string {
+	t.Helper()
+	key := strings.Repeat(seed, 64/len(seed))[:64]
+	k := models.APIKey{UserID: uid, Name: "read-test", Key: key, Scope: models.ScopeRead, Enabled: true}
+	if err := database.DB.Create(&k).Error; err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 func TestMCPHTTPUnauthorized(t *testing.T) {
 	r, _ := newMCPEngine(t)
 	w := httptest.NewRecorder()
@@ -52,7 +65,7 @@ func TestMCPHTTPUnauthorized(t *testing.T) {
 	}
 }
 
-func TestMCPHTTPInitializeAndSession(t *testing.T) {
+func TestMCPHTTPInitializeStateless(t *testing.T) {
 	r, _ := newMCPEngine(t)
 	uid, _ := newTestUser(t, "u_http")
 	key := apiKeyOf(t, uid)
@@ -67,8 +80,8 @@ func TestMCPHTTPInitializeAndSession(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
 	}
-	if w.Header().Get(SessionHeader) == "" {
-		t.Error("initialize 应返回 Mcp-Session-Id")
+	if w.Header().Get(mcpSessionIDHeader) != "" {
+		t.Error("无状态模式不应返回 Mcp-Session-Id")
 	}
 	if !strings.Contains(w.Body.String(), `"protocolVersion":"2025-06-18"`) {
 		t.Errorf("响应缺少协议版本: %s", w.Body.String())
@@ -78,9 +91,11 @@ func TestMCPHTTPInitializeAndSession(t *testing.T) {
 	}
 }
 
-func TestMCPHTTPSSEStreamResponse(t *testing.T) {
+const mcpSessionIDHeader = "Mcp-Session-Id"
+
+func TestMCPHTTPJSONResponse(t *testing.T) {
 	r, _ := newMCPEngine(t)
-	uid, _ := newTestUser(t, "u_sse")
+	uid, _ := newTestUser(t, "u_json")
 	key := apiKeyOf(t, uid)
 
 	w := httptest.NewRecorder()
@@ -91,16 +106,50 @@ func TestMCPHTTPSSEStreamResponse(t *testing.T) {
 	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
-		t.Fatalf("code=%d", w.Code)
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
 	}
-	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
-		t.Errorf("Accept 含 text/event-stream 时应回 SSE，got %s", ct)
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("无状态 JSON 模式应回 application/json，got %s", ct)
 	}
-	if !strings.Contains(w.Body.String(), "event: message") {
-		t.Errorf("SSE 缺少 event 帧: %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "search_transactions") {
+		t.Errorf("tools/list 响应缺少工具: %s", w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "data: ") {
-		t.Errorf("SSE 缺少 data 帧: %s", w.Body.String())
+}
+
+func TestMCPHTTPReadScopeHidesWriteTools(t *testing.T) {
+	r, _ := newMCPEngine(t)
+	uid, _ := newTestUser(t, "u_read_http")
+	key := readKeyOf(t, uid, "abcdef01")
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", key)
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if strings.Contains(body, `"name":"create_transaction"`) {
+		t.Errorf("只读密钥不应看到写工具: %s", body)
+	}
+	if !strings.Contains(body, `"name":"search_transactions"`) {
+		t.Errorf("只读密钥应看到只读工具: %s", body)
+	}
+
+	// 硬调写工具也必须被拒（工具级 isError，而非协议错误）
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest("POST", "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_transaction","arguments":{"amount":1}}}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-API-Key", key)
+	req2.Header.Set("Accept", "application/json, text/event-stream")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("tools/call code=%d body=%s", w2.Code, w2.Body.String())
+	}
+	if !strings.Contains(w2.Body.String(), `"isError":true`) || !strings.Contains(w2.Body.String(), "只读") {
+		t.Errorf("只读密钥硬调写工具应返回只读提示: %s", w2.Body.String())
 	}
 }
 
@@ -116,7 +165,7 @@ func TestMCPHTTPNotificationReturns202(t *testing.T) {
 	req.Header.Set("X-API-Key", key)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusAccepted {
-		t.Fatalf("通知应回 202，got %d", w.Code)
+		t.Fatalf("通知应回 202，got %d body=%s", w.Code, w.Body.String())
 	}
 	if w.Body.Len() != 0 {
 		t.Errorf("通知不应有响应体，got %q", w.Body.String())
@@ -135,55 +184,30 @@ func TestMCPHTTPBatchRequest(t *testing.T) {
 	req.Header.Set("X-API-Key", key)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("code=%d", w.Code)
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
 	}
 	if !strings.HasPrefix(strings.TrimSpace(w.Body.String()), "[") {
 		t.Errorf("批量请求应回数组，got %s", w.Body.String())
 	}
 }
 
-func TestMCPHTTPDeleteSession(t *testing.T) {
-	r, s := newMCPEngine(t)
-	uid, _ := newTestUser(t, "u_del")
-	key := apiKeyOf(t, uid)
-
-	// 先建会话
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
-	req.Header.Set("X-API-Key", key)
-	r.ServeHTTP(w, req)
-	sid := w.Header().Get(SessionHeader)
-	if sid == "" {
-		t.Fatal("未拿到会话 ID")
-	}
-	if s.GetSession(sid) == nil {
-		t.Fatal("会话未登记")
-	}
-
-	w2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest("DELETE", "/mcp", nil)
-	req2.Header.Set("X-API-Key", key)
-	req2.Header.Set(SessionHeader, sid)
-	r.ServeHTTP(w2, req2)
-	if w2.Code != http.StatusNoContent {
-		t.Fatalf("DELETE 应回 204，got %d", w2.Code)
-	}
-	if s.GetSession(sid) != nil {
-		t.Error("DELETE 后会话应被移除")
-	}
-}
-
-func TestMCPHTTPGetWithoutSSEAccept(t *testing.T) {
+func TestMCPHTTPGetAndDeleteReturn405(t *testing.T) {
 	r, _ := newMCPEngine(t)
 	uid, _ := newTestUser(t, "u_get")
 	key := apiKeyOf(t, uid)
 
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/mcp", nil)
-	req.Header.Set("X-API-Key", key)
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET 且未声明 SSE 时应 405，got %d", w.Code)
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/mcp", nil)
+		req.Header.Set("X-API-Key", key)
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s 无状态模式应 405，got %d body=%s", method, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Header().Get("Allow"), "POST") {
+			t.Errorf("%s 405 应带 Allow: POST，got %q", method, w.Header().Get("Allow"))
+		}
 	}
 }
 
@@ -197,9 +221,53 @@ func TestMCPHTTPBadJSON(t *testing.T) {
 	req.Header.Set("X-API-Key", key)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("非法 JSON 应 400，got %d", w.Code)
+		t.Fatalf("非法 JSON 应 400，got %d body=%s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "-32700") {
-		t.Errorf("应返回解析错误码: %s", w.Body.String())
+	if !strings.Contains(strings.ToLower(w.Body.String()), "json") {
+		t.Errorf("应返回解析失败说明: %s", w.Body.String())
+	}
+}
+
+// TestSDKInMemoryClient 用官方 SDK 内存传输连上读写 Server，验证清单、注解与工具调用。
+func TestSDKInMemoryClient(t *testing.T) {
+	s := newTestServer(t)
+	s.HTTPHandler() // 触发构建 sdkWrite / sdkRead
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ctx := withUID(WithScope(context.Background(), models.ScopeWrite), 1)
+	if _, err := s.sdkWrite.Connect(ctx, serverTransport, nil); err != nil {
+		t.Fatalf("server Connect: %v", err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "huozhi-test", Version: "test"}, nil)
+	cs, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	list, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(list.Tools) != len(toolHandlers) {
+		t.Fatalf("tools = %d, handlers = %d", len(list.Tools), len(toolHandlers))
+	}
+	for _, tl := range list.Tools {
+		if tl.Annotations == nil {
+			t.Errorf("%s: annotations 缺失", tl.Name)
+			continue
+		}
+		spec, _, _ := s.toolSpec(tl.Name)
+		if tl.Annotations.ReadOnlyHint != !toolRequiresWrite(spec) {
+			t.Errorf("%s: readOnlyHint=%v 与工具读写属性不一致", tl.Name, tl.Annotations.ReadOnlyHint)
+		}
+	}
+
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_books", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("list_books 不应失败: %+v", res.Content)
 	}
 }

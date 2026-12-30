@@ -189,7 +189,7 @@ GET  /api/io/export                    # 导出CSV
 POST /api/io/import                    # 导入CSV/微信/支付宝
 GET  /api/io/template                  # 下载模板
 
-POST|GET|DELETE /api/mcp               # MCP 端点（Streamable HTTP，供 AI 助手接入）
+POST /api/mcp                          # MCP 端点（无状态 Streamable HTTP，供 AI 助手接入）
 ```
 
 ---

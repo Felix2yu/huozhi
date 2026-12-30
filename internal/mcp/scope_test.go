@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -15,49 +14,17 @@ import (
 // 只该取数。两者共用同一端点，唯一可区分的依据就是密钥自身的 scope。
 // 这里锁住三件事：只读密钥看不到写工具、调不动写工具、缺省按只读处理。
 
-// rpc 走完整分发链路并返回原始结果。
-func rpc(t *testing.T, s *Server, uid uint, scope string, method string, params any) Response {
+// rpc 经官方 SDK 的无状态 Streamable HTTP 处理器走完整链路，返回 JSON-RPC 响应。
+func rpc(t *testing.T, s *Server, uid uint, scope string, method string, params any) rpcEnvelope {
 	t.Helper()
-	var rawParams json.RawMessage
-	if params != nil {
-		b, err := json.Marshal(params)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rawParams = b
-	}
-	raw, err := json.Marshal(Request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: method, Params: rawParams})
-	if err != nil {
-		t.Fatal(err)
-	}
-	payload, ok, err := s.HandleBytes(WithScope(context.Background(), scope), uid, raw)
-	if err != nil || !ok {
-		t.Fatalf("HandleBytes: ok=%v err=%v", ok, err)
-	}
-	var resp Response
-	if err := json.Unmarshal(payload, &resp); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if resp.Error != nil {
-		t.Fatalf("rpc error: %+v", resp.Error)
-	}
-	return resp
+	return runRPCMust(t, s, uid, scope, method, params)
 }
 
 // listTools 取 tools/list 里的工具名。
 func listTools(t *testing.T, s *Server, uid uint, scope string) map[string]bool {
 	t.Helper()
-	resp := rpc(t, s, uid, scope, "tools/list", nil)
-	b, err := json.Marshal(resp.Result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out ListToolsResult
-	if err := json.Unmarshal(b, &out); err != nil {
-		t.Fatal(err)
-	}
-	names := make(map[string]bool, len(out.Tools))
-	for _, tl := range out.Tools {
+	names := make(map[string]bool)
+	for _, tl := range listToolsFor(t, s, uid, scope) {
 		names[tl.Name] = true
 	}
 	return names
@@ -66,20 +33,8 @@ func listTools(t *testing.T, s *Server, uid uint, scope string) map[string]bool 
 // callToolErr 调工具并返回 (是否工具级错误, 错误文本)。
 func callToolErr(t *testing.T, s *Server, uid uint, scope, name string, args map[string]any) (bool, string) {
 	t.Helper()
-	resp := rpc(t, s, uid, scope, "tools/call", CallToolParams{Name: name, Arguments: args})
-	b, err := json.Marshal(resp.Result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var res CallToolResult
-	if err := json.Unmarshal(b, &res); err != nil {
-		t.Fatal(err)
-	}
-	text := ""
-	for _, c := range res.Content {
-		text += c.Text
-	}
-	return res.IsError, text
+	res := callToolRPC(t, s, uid, scope, name, args)
+	return res.IsError, res.text()
 }
 
 func TestScopeReadOnlyHidesWriteTools(t *testing.T) {

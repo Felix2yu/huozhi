@@ -203,33 +203,29 @@ mcp:
 
 ### 传输协议
 
-实现的是 **Streamable HTTP**（MCP 2025-06-18）：
+协议层与传输统一使用官方 Go SDK **`github.com/modelcontextprotocol/go-sdk`**（与仓库内其他 Go 应用同版本），
+采用**无状态 Streamable HTTP + JSON 响应**（`Stateless: true, JSONResponse: true`）：
 
-- `POST /mcp` —— 客户端→服务端。`Accept` 含 `text/event-stream` 时以 SSE 回送，否则直接 JSON；
-  通知（无 id）回 202 且无响应体；支持批量请求（JSON 数组）。
-- `GET /mcp` —— 服务端→客户端的 SSE 长连接，25 秒一次心跳保活。
-- `DELETE /mcp` —— 显式结束会话。
+- `POST /mcp` —— 唯一的请求入口。直接返回 `application/json`（不强制 SSE），
+  不分配 `Mcp-Session-Id`；每次请求独立完成鉴权与工具调用。
+  通知（无 id）回 202 且无响应体；`Accept` 需同时包含 `application/json` 与
+  `text/event-stream`（缺失时服务端自动补齐，兼容旧客户端 / 手工 curl）。
+- `GET /mcp`、`DELETE /mcp` —— 无状态模式下不提供 SSE 长连接与会话管理，返回 `405`（`Allow: POST`）。
 
-协议版本协商：客户端请求的 `2025-06-18` / `2025-03-26` / `2024-11-05` 原样采纳，
-未知版本回落到服务端最新版（而不是报错拒绝连接）。
+协议版本协商：沿用 `2025-06-18` / `2025-03-26` / `2024-11-05` 三档，
+客户端请求的版本在列表内则原样采纳，未知版本回落到服务端最新版（而不是报错拒绝连接）。
+JSON-RPC 批量请求仅在 `2025-06-18` 之前的协议版本下兼容（SDK 行为）。
 
 反向代理注意事项（Nginx）：
 
 ```nginx
 location /api/mcp {
     proxy_pass http://huozhi:8080;
-    proxy_http_version 1.1;
-    proxy_set_header Connection '';      # SSE 不能被缓冲
-    proxy_buffering off;
-    proxy_read_timeout 3600s;
+    proxy_set_header X-API-Key $http_x_api_key;
 }
 ```
 
-### 会话回收
-
-会话对象常驻内存，空闲超过一定时间应回收。建议在自定义部署里定期调用
-`Server.GCIdleSessions(maxIdle)`；当前版本会话表仅用于 SSE 流登记，
-无状态请求（不建立 GET 流）不会累积。
+> 鉴权由 `middleware.MCPAuth()` 在外层完成，端点本身不保存会话状态，无需会话回收。
 
 ---
 
@@ -237,9 +233,9 @@ location /api/mcp {
 
 ```
 internal/mcp/
-├── protocol.go      # JSON-RPC 2.0 消息、协议版本协商、工具/结果类型
-├── server.go        # 方法分发（initialize / tools/list / tools/call / ping）、会话表
-├── transport.go     # Streamable HTTP（POST/GET/DELETE，SSE 编解码）
+├── protocol.go      # 工具定义（name/description/inputSchema/annotations）与协议版本常量
+├── server.go        # 工具注册表 + 官方 go-sdk Server 构建（按 scope 分红读/读写两个实例）
+├── transport.go     # gin 入口：注入 uid/scope context，包装无状态 Streamable HTTP 处理器
 ├── tools.go         # 13 个工具的名称、描述、入参 JSON Schema、模型指令
 ├── bills.go         # 工具实现：搜索 / 分析 / 增删改 + 输出视图
 ├── nldate.go        # 自然语言时间解析（中英文、区间与单日）
