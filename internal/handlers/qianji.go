@@ -10,6 +10,7 @@ import (
 	"huozhi/internal/storage"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -23,20 +24,72 @@ import (
 // 备注 / 已报销 / 手续费 / 优惠券 / 记账者 / 账单标记 / 标签 / 账单图片 / 关联账单
 // 类型取值：支出 / 收入 / 转账 / 退款 等。
 
-// parseQianJi 解析钱迹 xlsx 账单
+var (
+	reQianJiTagSplit = regexp.MustCompile(`[、,，;；\s/]+`)
+	reSheetXMLName   = regexp.MustCompile(`xl/worksheets/sheet\d+\.xml$`)
+)
+
+// parseQianJi 解析钱迹 xlsx 账单。
+// xlsx 本身是 zip，能拿到 ReaderAt 的输入直接按需读取条目；否则落临时文件，
+// 避免把整份文件先读进内存再解压。
 func parseQianJi(r io.Reader, uid, bookID uint) ([]models.Transaction, error) {
-	data, err := io.ReadAll(r)
+	zr, cleanup, err := openXLSXZip(r)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := readXLSXBytes(data)
+	defer cleanup()
+	rows, err := readXLSXZip(zr)
 	if err != nil {
 		return nil, err
 	}
 	// 钱迹「账单图片」是内嵌在 xlsx 里的图片文件（并非 URL 外链），
 	// 从工作表绘图锚点中提取并按行号转存到本系统存储。best-effort：失败不影响文本解析。
-	rowImgs, _ := extractQianJiEmbeddedImages(data, uid)
+	rowImgs, _ := extractQianJiEmbeddedFromZip(zr, uid)
 	return parseQianJiRows(rows, rowImgs, uid, bookID)
+}
+
+// openXLSXZip 打开 xlsx 的 zip 目录。*os.File / *bytes.Reader 可直接复用，
+// 其他流式输入先落到临时文件，由 zip 读取器按偏移随机访问。
+func openXLSXZip(r io.Reader) (*zip.Reader, func(), error) {
+	if f, ok := r.(*os.File); ok {
+		if fi, err := f.Stat(); err == nil {
+			zr, err := zip.NewReader(f, fi.Size())
+			if err != nil {
+				return nil, func() {}, err
+			}
+			return zr, func() {}, nil
+		}
+	}
+	if br, ok := r.(*bytes.Reader); ok {
+		zr, err := zip.NewReader(br, int64(br.Len()))
+		if err != nil {
+			return nil, func() {}, err
+		}
+		return zr, func() {}, nil
+	}
+	tmp, err := os.CreateTemp("", "huozhi-qianji-*.xlsx")
+	if err != nil {
+		return nil, func() {}, err
+	}
+	cleanup := func() {
+		tmp.Close()
+		os.Remove(tmp.Name())
+	}
+	if _, err := io.Copy(tmp, r); err != nil {
+		cleanup()
+		return nil, func() {}, err
+	}
+	size, err := tmp.Seek(0, io.SeekCurrent)
+	if err != nil {
+		cleanup()
+		return nil, func() {}, err
+	}
+	zr, err := zip.NewReader(tmp, size)
+	if err != nil {
+		cleanup()
+		return nil, func() {}, err
+	}
+	return zr, cleanup, nil
 }
 
 // parseQianJiRows 核心解析逻辑（按表头名映射，便于单测）
@@ -377,7 +430,7 @@ func findTagOrCreate(uid, bookID uint, name string) models.Tag {
 }
 
 func splitTags(s string) []string {
-	parts := regexp.MustCompile(`[、,，;；\s/]+`).Split(s, -1)
+	parts := reQianJiTagSplit.Split(s, -1)
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
@@ -422,6 +475,12 @@ func extractQianJiEmbeddedImages(data []byte, uid uint) (map[int][]string, error
 	if err != nil {
 		return out, err
 	}
+	return extractQianJiEmbeddedFromZip(zr, uid)
+}
+
+// extractQianJiEmbeddedFromZip 与 extractQianJiEmbeddedImages 相同，但复用已打开的 zip 目录。
+func extractQianJiEmbeddedFromZip(zr *zip.Reader, uid uint) (map[int][]string, error) {
+	out := map[int][]string{}
 	sheet := chooseSheetFile(zr)
 	if sheet == nil {
 		return out, nil
@@ -640,6 +699,11 @@ func readXLSXBytes(data []byte) ([][]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readXLSXZip(zr)
+}
+
+// readXLSXZip 从已打开的 zip 目录解析第一个工作表。
+func readXLSXZip(zr *zip.Reader) ([][]string, error) {
 	// 共享字符串表
 	var shared []string
 	if f := zipFile(zr, "xl/sharedStrings.xml"); f != nil {
@@ -665,9 +729,8 @@ func chooseSheetFile(zr *zip.Reader) *zip.File {
 	if f := zipFile(zr, "xl/worksheets/sheet1.xml"); f != nil {
 		return f
 	}
-	re := regexp.MustCompile(`xl/worksheets/sheet\d+\.xml$`)
 	for _, zf := range zr.File {
-		if re.MatchString(zf.Name) {
+		if reSheetXMLName.MatchString(zf.Name) {
 			return zf
 		}
 	}

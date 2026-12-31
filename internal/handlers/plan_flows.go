@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"huozhi/internal/database"
@@ -381,6 +380,9 @@ func RecalcAccountBalance(c *gin.Context) {
 
 // ========== B8：全量备份 / 恢复 ==========
 
+// maxBackupImageBytes 单个备份内图片条目的读取上限，防止畸形压缩包把内存撑爆。
+const maxBackupImageBytes = 64 << 20
+
 type backupSnapshot struct {
 	Version        string                 `json:"version"`
 	ExportedAt     time.Time              `json:"exported_at"`
@@ -440,57 +442,44 @@ func ExportBackup(c *gin.Context) {
 		}
 	}
 
-	// 创建ZIP
-	var buf bytes.Buffer
-	zipWriter := zip.NewWriter(&buf)
+	// 流式写出 ZIP：backup.json 与图片都边读边写，不把整包放进内存。
+	c.Header("Content-Type", "application/zip")
+	c.Header("Content-Disposition", "attachment; filename=huozhi-backup-"+time.Now().Format("20060102")+".zip")
+	zipWriter := zip.NewWriter(c.Writer)
 
-	// 写入 backup.json
-	jsonData, err := json.MarshalIndent(snap, "", "  ")
-	if err != nil {
-		InternalErr(c, "序列化备份失败: "+err.Error())
-		return
-	}
+	// 写入 backup.json（紧凑 JSON，避免缩进再放大一份）
 	f, err := zipWriter.Create("backup.json")
 	if err != nil {
-		InternalErr(c, "创建backup.json失败: "+err.Error())
+		log.Printf("创建backup.json失败: %v", err)
 		return
 	}
-	if _, err := f.Write(jsonData); err != nil {
-		InternalErr(c, "写入备份失败: "+err.Error())
+	if err := json.NewEncoder(f).Encode(snap); err != nil {
+		log.Printf("写入备份失败: %v", err)
 		return
 	}
 
-	// 写入图片文件
+	// 写入图片文件：Open 后直接 io.Copy 进 zip 条目
 	for _, img := range images {
 		rc, _, err := storage.Open(img.key)
 		if err != nil {
 			log.Printf("备份图片跳过 %s: %v", img.key, err)
 			continue
 		}
-		data, err := io.ReadAll(rc)
-		rc.Close()
+		entry, err := zipWriter.Create(img.zipPath)
 		if err != nil {
-			log.Printf("读取图片跳过 %s: %v", img.key, err)
-			continue
-		}
-		f, err := zipWriter.Create(img.zipPath)
-		if err != nil {
+			rc.Close()
 			log.Printf("创建ZIP条目跳过 %s: %v", img.key, err)
 			continue
 		}
-		if _, err := f.Write(data); err != nil {
+		if _, err := io.Copy(entry, rc); err != nil {
 			log.Printf("写入ZIP跳过 %s: %v", img.key, err)
 		}
+		rc.Close()
 	}
 
 	if err := zipWriter.Close(); err != nil {
-		InternalErr(c, "关闭ZIP失败: "+err.Error())
-		return
+		log.Printf("关闭ZIP失败: %v", err)
 	}
-
-	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Disposition", "attachment; filename=huozhi-backup-"+time.Now().Format("20060102")+".zip")
-	c.Data(200, "application/zip", buf.Bytes())
 }
 
 // ImportBackup POST /io/restore?mode=replace|merge —— 从全量快照恢复
@@ -500,28 +489,38 @@ func ImportBackup(c *gin.Context) {
 	uid := middleware.GetUID(c)
 	mode := c.DefaultQuery("mode", "replace")
 
-	body, err := c.GetRawData()
-	if err != nil || len(body) == 0 {
+	// 请求体先落临时文件：ZIP 需要随机访问（zip.NewReader 要 ReaderAt），
+	// 直接把整份上传读进内存会随备份包大小线性膨胀。图片条目按需打开，不整包缓存。
+	tmp, err := os.CreateTemp("", "huozhi-backup-*.bin")
+	if err != nil {
+		InternalErr(c, "读取备份失败: "+err.Error())
+		return
+	}
+	defer func() {
+		tmp.Close()
+		os.Remove(tmp.Name())
+	}()
+	bodySize, err := io.Copy(tmp, c.Request.Body)
+	if err != nil || bodySize == 0 {
 		Bad(c, "未读到备份内容")
 		return
 	}
 
 	var snap backupSnapshot
-	var zipImages map[string][]byte // zipPath -> file data
+	var zipFiles map[string]*zip.File // zipPath -> 条目元数据（不持有内容）
 
 	// 检测是否为ZIP格式
-	isZip := len(body) > 4 && body[0] == 'P' && body[1] == 'K' && body[2] == 3 && body[3] == 4
-	if isZip {
+	var head [4]byte
+	if n, _ := tmp.ReadAt(head[:], 0); n == 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4 {
 		// 解析ZIP
-		zipReader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+		zipReader, err := zip.NewReader(tmp, bodySize)
 		if err != nil {
 			Bad(c, "ZIP文件解析失败: "+err.Error())
 			return
 		}
 
-		zipImages = make(map[string][]byte)
-		var jsonData []byte
-
+		zipFiles = make(map[string]*zip.File)
+		foundManifest := false
 		for _, file := range zipReader.File {
 			if file.Name == "backup.json" {
 				rc, err := file.Open()
@@ -529,38 +528,29 @@ func ImportBackup(c *gin.Context) {
 					Bad(c, "读取backup.json失败: "+err.Error())
 					return
 				}
-				jsonData, err = io.ReadAll(rc)
+				err = json.NewDecoder(rc).Decode(&snap)
 				rc.Close()
 				if err != nil {
-					Bad(c, "读取backup.json失败: "+err.Error())
+					Bad(c, "备份数据解析失败: "+err.Error())
 					return
 				}
+				foundManifest = true
 			} else if strings.HasPrefix(file.Name, "images/") {
-				rc, err := file.Open()
-				if err != nil {
-					continue
-				}
-				data, err := io.ReadAll(rc)
-				rc.Close()
-				if err != nil {
-					continue
-				}
-				zipImages[file.Name] = data
+				zipFiles[file.Name] = file
 			}
 		}
 
-		if jsonData == nil {
+		if !foundManifest {
 			Bad(c, "ZIP中未找到backup.json")
-			return
-		}
-
-		if err := json.Unmarshal(jsonData, &snap); err != nil {
-			Bad(c, "备份数据解析失败: "+err.Error())
 			return
 		}
 	} else {
 		// 兼容旧版本JSON格式
-		if err := json.Unmarshal(body, &snap); err != nil {
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			Bad(c, "备份文件解析失败: "+err.Error())
+			return
+		}
+		if err := json.NewDecoder(tmp).Decode(&snap); err != nil {
 			Bad(c, "备份文件解析失败: "+err.Error())
 			return
 		}
@@ -572,9 +562,9 @@ func ImportBackup(c *gin.Context) {
 		purgeUserBusinessData(db, uid)
 	}
 
-	// 还原图片文件并更新路径
+	// 还原图片文件并更新路径：按需从 ZIP 条目读出单张图片，不把全部图片同时驻留内存
 	imageCount := 0
-	if zipImages != nil {
+	if zipFiles != nil {
 		for i := range snap.Transactions {
 			var newImages []string
 			for _, imgPath := range snap.Transactions[i].Images {
@@ -583,23 +573,37 @@ func ImportBackup(c *gin.Context) {
 				// 尝试从ZIP中找到对应图片
 				zipPath := "images/" + imgName
 				if key, ok := storage.KeyFromURL(imgPath); ok {
-					if _, exists := zipImages["images/"+key]; exists {
+					if _, exists := zipFiles["images/"+key]; exists {
 						zipPath = "images/" + key
 					}
 				}
-				if data, ok := zipImages[zipPath]; ok {
-					// 保存图片到存储
-					newPath, err := storage.SaveBytes(data, imgName, uid)
-					if err != nil {
-						log.Printf("还原图片失败 %s: %v", imgName, err)
-						continue
-					}
-					newImages = append(newImages, newPath)
-					imageCount++
-				} else {
+				zf, ok := zipFiles[zipPath]
+				if !ok {
 					// 图片不在ZIP中，保留原路径（可能是指向当前服务器的路径）
 					newImages = append(newImages, imgPath)
+					continue
 				}
+				rc, err := zf.Open()
+				if err != nil {
+					log.Printf("读取ZIP图片失败 %s: %v", imgName, err)
+					newImages = append(newImages, imgPath)
+					continue
+				}
+				data, err := io.ReadAll(io.LimitReader(rc, maxBackupImageBytes+1))
+				rc.Close()
+				if err != nil || int64(len(data)) > maxBackupImageBytes {
+					log.Printf("读取ZIP图片失败 %s: %v", imgName, err)
+					newImages = append(newImages, imgPath)
+					continue
+				}
+				// 保存图片到存储
+				newPath, err := storage.SaveBytes(data, imgName, uid)
+				if err != nil {
+					log.Printf("还原图片失败 %s: %v", imgName, err)
+					continue
+				}
+				newImages = append(newImages, newPath)
+				imageCount++
 			}
 			snap.Transactions[i].Images = newImages
 		}

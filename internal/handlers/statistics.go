@@ -7,6 +7,7 @@ import (
 	"huozhi/internal/middleware"
 	"huozhi/internal/models"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,13 @@ func GetStatistics(c *gin.Context) {
 	var req dto.StatisticsRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
 		Bad(c, "参数错误: "+err.Error())
+		return
+	}
+
+	cacheKey := fmt.Sprintf("%d|%d|%s|%s|%s|%s", uid, req.BookID,
+		req.StartDate.Format("2006-01-02"), req.EndDate.Format("2006-01-02"), req.Dimension, req.Kind)
+	if cached, ok := loadStatsCache(cacheKey); ok {
+		OK(c, cached)
 		return
 	}
 
@@ -98,24 +106,25 @@ func GetStatistics(c *gin.Context) {
 			Where("type IN ?", []string{string(models.TxExpense), string(models.TxReimburse), string(models.TxIncome), string(models.TxRefund)}).
 			Group("category_id, type").Scan(&catRows)
 
-		var catMap = make(map[uint]map[string]interface{})
+		type categoryAgg struct {
+			income  models.Money
+			expense models.Money
+			count   int64
+		}
+		catMap := make(map[uint]*categoryAgg, len(catRows))
 		for _, r := range catRows {
-			k := r.CategoryID
-			if _, ok := catMap[k]; !ok {
-				catMap[k] = map[string]interface{}{
-					"category_id": r.CategoryID,
-					"income":      models.Money(0),
-					"expense":     models.Money(0),
-					"count":       int64(0),
-				}
+			agg := catMap[r.CategoryID]
+			if agg == nil {
+				agg = &categoryAgg{}
+				catMap[r.CategoryID] = agg
 			}
 			switch r.Type {
 			case string(models.TxIncome), string(models.TxRefund):
-				catMap[k]["income"] = catMap[k]["income"].(models.Money) + models.FromCents(r.SumAmount)
+				agg.income += models.FromCents(r.SumAmount)
 			case string(models.TxExpense), string(models.TxReimburse):
-				catMap[k]["expense"] = catMap[k]["expense"].(models.Money) + models.FromCents(r.SumAmount)
+				agg.expense += models.FromCents(r.SumAmount)
 			}
-			catMap[k]["count"] = catMap[k]["count"].(int64) + r.Count
+			agg.count += r.Count
 		}
 
 		// 取分类信息
@@ -135,10 +144,10 @@ func GetStatistics(c *gin.Context) {
 		expenseRank := make([]categoryRankItem, 0)
 		incomeRank := make([]categoryRankItem, 0)
 
-		for id, m := range catMap {
+		for id, agg := range catMap {
 			info := catInfo[id]
-			expAmt := m["expense"].(models.Money)
-			incAmt := m["income"].(models.Money)
+			expAmt := agg.expense
+			incAmt := agg.income
 			if expAmt > 0 {
 				pct := 0.0
 				if totalExpense > 0 {
@@ -146,7 +155,7 @@ func GetStatistics(c *gin.Context) {
 				}
 				expenseRank = append(expenseRank, categoryRankItem{
 					ID: id, Name: info.Name, Icon: info.Icon, Color: info.Color,
-					Kind: string(info.Kind), Amount: expAmt, Count: m["count"].(int64),
+					Kind: string(info.Kind), Amount: expAmt, Count: agg.count,
 					Percent: pct, ParentID: info.ParentID,
 				})
 			}
@@ -157,7 +166,7 @@ func GetStatistics(c *gin.Context) {
 				}
 				incomeRank = append(incomeRank, categoryRankItem{
 					ID: id, Name: info.Name, Icon: info.Icon, Color: info.Color,
-					Kind: string(info.Kind), Amount: incAmt, Count: m["count"].(int64),
+					Kind: string(info.Kind), Amount: incAmt, Count: agg.count,
 					Percent: pct, ParentID: info.ParentID,
 				})
 			}
@@ -294,7 +303,65 @@ func GetStatistics(c *gin.Context) {
 		uid, req.StartDate, req.EndDate).Order("snap_date ASC").Find(&snapshots)
 	result["asset_snapshots"] = snapshots
 
+	storeStatsCache(cacheKey, result)
 	OK(c, result)
+}
+
+// ---- 统计结果短缓存 ----
+
+const (
+	statsCacheTTL   = 30 * time.Second
+	statsCacheLimit = 256
+)
+
+type statsCacheEntry struct {
+	at  time.Time
+	val gin.H
+}
+
+var (
+	statsCacheMu sync.RWMutex
+	statsCache   = make(map[string]statsCacheEntry)
+)
+
+func loadStatsCache(key string) (gin.H, bool) {
+	statsCacheMu.RLock()
+	entry, ok := statsCache[key]
+	statsCacheMu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	if time.Since(entry.at) > statsCacheTTL {
+		statsCacheMu.Lock()
+		delete(statsCache, key)
+		statsCacheMu.Unlock()
+		return nil, false
+	}
+	return entry.val, true
+}
+
+func storeStatsCache(key string, val gin.H) {
+	now := time.Now()
+	statsCacheMu.Lock()
+	defer statsCacheMu.Unlock()
+	if len(statsCache) >= statsCacheLimit {
+		for k, e := range statsCache {
+			if now.Sub(e.at) > statsCacheTTL {
+				delete(statsCache, k)
+			}
+		}
+		if len(statsCache) >= statsCacheLimit {
+			clear(statsCache)
+		}
+	}
+	statsCache[key] = statsCacheEntry{at: now, val: val}
+}
+
+// invalidateStatisticsCache 在交易发生写操作后清空统计缓存。
+func invalidateStatisticsCache() {
+	statsCacheMu.Lock()
+	clear(statsCache)
+	statsCacheMu.Unlock()
 }
 
 // GetAssetOverview 资产总览

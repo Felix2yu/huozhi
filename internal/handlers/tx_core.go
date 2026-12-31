@@ -336,6 +336,7 @@ func ListDeletedTx(uid uint, page, pageSize int) ([]models.Transaction, *CoreErr
 
 // CreateTx 创建交易（同步更新账户余额、占用预算、生成转账手续费派生流水）。
 func CreateTx(uid uint, req dto.CreateTransactionRequest) (models.Transaction, *CoreError) {
+	defer invalidateStatisticsCache()
 	var out models.Transaction
 	if req.Type == "transfer" && req.ToAccountID == 0 {
 		return out, coreBad("转账需要指定目标账户")
@@ -460,6 +461,7 @@ func CreateTx(uid uint, req dto.CreateTransactionRequest) (models.Transaction, *
 
 // UpdateTx 更新交易（补丁语义：只有显式传入的字段才写库）。
 func UpdateTx(uid uint, id uint, req dto.UpdateTransactionRequest) (models.Transaction, *CoreError) {
+	defer invalidateStatisticsCache()
 	var out models.Transaction
 	ids := VisibleBookIDs(uid)
 	db := database.DB.Begin()
@@ -702,6 +704,7 @@ func UpdateTx(uid uint, id uint, req dto.UpdateTransactionRequest) (models.Trans
 
 // DeleteTx 删除交易（软删除 + 回滚余额与预算）。
 func DeleteTx(uid uint, id uint) *CoreError {
+	defer invalidateStatisticsCache()
 	ids := VisibleBookIDs(uid)
 	db := database.DB.Begin()
 	var tx models.Transaction
@@ -739,6 +742,7 @@ func DeleteTx(uid uint, id uint) *CoreError {
 
 // BatchDeleteTx 批量删除，返回实际删除条数。
 func BatchDeleteTx(uid uint, rawIDs []uint) (int, *CoreError) {
+	defer invalidateStatisticsCache()
 	if len(rawIDs) == 0 {
 		return 0, coreBad("请选择要删除的交易")
 	}
@@ -854,6 +858,7 @@ func BatchDeleteTx(uid uint, rawIDs []uint) (int, *CoreError) {
 
 // RecoverTx 撤销软删除（回收站恢复），并补回余额与预算。
 func RecoverTx(uid uint, id uint) (models.Transaction, *CoreError) {
+	defer invalidateStatisticsCache()
 	var out models.Transaction
 	ids := VisibleBookIDs(uid)
 	db := database.DB.Begin()

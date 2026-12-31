@@ -27,20 +27,22 @@ func ExportTransactions(c *gin.Context) {
 	start := c.Query("start_date")
 	end := c.Query("end_date")
 
-	q := database.DB.Preload("Tags").Where("user_id = ?", uid)
-	// book_id=0 表示「全部账本」：与流水/分类/账户列表保持一致，不加账本过滤。
-	// 否则传 0 会变成 `book_id = 0` 的字面过滤，导出结果恒为空。
-	if bookID != "" && bookID != "0" {
-		q = q.Where("book_id = ?", bookID)
+	// 按 (tx_date, id) 游标分批读取，导出大表时不把全部交易与标签装进内存。
+	buildQuery := func() *gorm.DB {
+		q := database.DB.Preload("Tags").Where("user_id = ?", uid)
+		// book_id=0 表示「全部账本」：与流水/分类/账户列表保持一致，不加账本过滤。
+		// 否则传 0 会变成 `book_id = 0` 的字面过滤，导出结果恒为空。
+		if bookID != "" && bookID != "0" {
+			q = q.Where("book_id = ?", bookID)
+		}
+		if start != "" {
+			q = q.Where("tx_date >= ?", start)
+		}
+		if end != "" {
+			q = q.Where("tx_date < ?", end)
+		}
+		return q
 	}
-	if start != "" {
-		q = q.Where("tx_date >= ?", start)
-	}
-	if end != "" {
-		q = q.Where("tx_date < ?", end)
-	}
-	var txs []models.Transaction
-	q.Order("tx_date ASC, id ASC").Find(&txs)
 
 	// 写入CSV缓存
 	c.Writer.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -53,33 +55,60 @@ func ExportTransactions(c *gin.Context) {
 	// csv.Writer 自身记住首个错误，逐条 Write 的返回值由结尾的 Error() 统一收口。
 	_ = w.Write([]string{"交易日期", "类型", "分类", "金额", "货币", "账户", "目标账户", "描述", "商家", "标签", "备注", "报销状态"})
 
-	// 映射ID→名称缓存
-	catCache := accountNameCache()
-	accCache := accountNameCache()
+	// 映射ID→名称缓存（账户与分类共用同一次全表扫描）
+	nameCache := accountNameCache()
+	catCache := nameCache
+	accCache := nameCache
 
-	for _, t := range txs {
-		tagNames := make([]string, 0, len(t.Tags))
-		for _, tg := range t.Tags {
-			tagNames = append(tagNames, tg.Name)
+	const exportBatchSize = 500
+	var lastDate time.Time
+	var lastID uint
+	for first := true; ; first = false {
+		q := buildQuery().Order("tx_date ASC, id ASC").Limit(exportBatchSize)
+		if !first {
+			q = q.Where("(tx_date > ? OR (tx_date = ? AND id > ?))", lastDate, lastDate, lastID)
 		}
-		toAccStr := ""
-		if t.ToAccountID > 0 {
-			toAccStr = accCache(t.ToAccountID)
+		var txs []models.Transaction
+		if err := q.Find(&txs).Error; err != nil {
+			log.Printf("导出 CSV 查询失败: %v", err)
+			break
 		}
-		_ = w.Write([]string{
-			t.TxDate.Format("2006-01-02 15:04:05"),
-			string(t.Type),
-			catCache(t.CategoryID),
-			t.Amount.String(),
-			t.Currency,
-			accCache(t.AccountID),
-			toAccStr,
-			t.Description,
-			t.Merchant,
-			strings.Join(tagNames, ";"),
-			t.Remark,
-			t.ReimburseStatus,
-		})
+		if len(txs) == 0 {
+			break
+		}
+		for _, t := range txs {
+			tagNames := make([]string, 0, len(t.Tags))
+			for _, tg := range t.Tags {
+				tagNames = append(tagNames, tg.Name)
+			}
+			toAccStr := ""
+			if t.ToAccountID > 0 {
+				toAccStr = accCache(t.ToAccountID)
+			}
+			_ = w.Write([]string{
+				t.TxDate.Format("2006-01-02 15:04:05"),
+				string(t.Type),
+				catCache(t.CategoryID),
+				t.Amount.String(),
+				t.Currency,
+				accCache(t.AccountID),
+				toAccStr,
+				t.Description,
+				t.Merchant,
+				strings.Join(tagNames, ";"),
+				t.Remark,
+				t.ReimburseStatus,
+			})
+		}
+		last := txs[len(txs)-1]
+		if len(txs) < exportBatchSize {
+			break
+		}
+		if last.TxDate.Equal(lastDate) && last.ID == lastID {
+			// 游标未前进，防止极端情况下死循环
+			break
+		}
+		lastDate, lastID = last.TxDate, last.ID
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
@@ -115,6 +144,7 @@ func accountNameCache() func(uint) string {
 
 // ImportTransactions 导入（模板CSV/微信/支付宝 通用简化版）
 func ImportTransactions(c *gin.Context) {
+	defer invalidateStatisticsCache()
 	uid := middleware.GetUID(c)
 	var req dto.ImportRequest
 	if err := c.ShouldBindQuery(&req); err != nil {

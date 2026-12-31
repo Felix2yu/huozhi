@@ -306,6 +306,11 @@ func doAISmartRecord(text string, categories []models.Category, accounts []model
 	return out, nil
 }
 
+// aiHTTPClient 复用同一个 Transport，避免每次 AI 调用新建连接池。
+var aiHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
+const maxAIResponseBytes = 8 << 20
+
 // callLLM 调用 OpenAI 兼容接口
 func callLLM(system, user string, out interface{}) error {
 	apiKey := aiEnv("API_KEY")
@@ -333,14 +338,13 @@ func callLLM(system, user string, out interface{}) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := aiHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 	if err != nil {
 		return err
 	}
