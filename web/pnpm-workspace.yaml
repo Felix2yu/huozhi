@@ -13,8 +13,14 @@ overrides:
   # dependabot 的安全任务在 frontend→web 改名后一直提不出 PR，这里按 major 限定并钉到同 major 的修复版（^x.y.z）：
   # 写成 >=2.1.7 会让 pnpm 把 2.x 的消费者直接解到 5.0.12，安全补丁不该顺带跨 major 升级。
   brace-expansion@2: '^2.1.7'
-  serialize-javascript@7: '^7.1.2'
+  serialize-javascript@7: '^7.1.3'
   source-map-js@1: '^1.2.2'
+  # minimatch / glob / fast-uri / terser 告警（Dependabot，2026-12）
+  minimatch@>=7.0.0 <11.0.25: ^11.0.25
+  glob@>=9.2.0 <15.0.14: ^15.0.14
+  fast-uri@>=3.0.0 <3.1.9: ^3.1.9
+  terser@>=5.0.0 <5.51.3: ^5.51.3
+  semver@>=6.0.0 <6.3.2: ^6.3.2
 
 peerDependencyRules:
   allowedVersions:
