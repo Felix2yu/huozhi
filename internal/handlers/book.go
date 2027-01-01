@@ -19,15 +19,9 @@ import (
 func ListBooks(c *gin.Context) {
 	uid := middleware.GetUID(c)
 	var books []models.Book
-	q := database.DB.Where("is_archived = ?", false)
+	// C5：共享账本此前只按 user_id 过滤，被邀请成员永远看不到该账本。
 	ids := accessibleBookIDs(uid)
-	if len(ids) > 0 {
-		// C5：共享账本此前只按 user_id 过滤，被邀请成员永远看不到该账本。
-		// 括号不可省：后续 Where 用 AND 连接，OR 不加括号会被优先级吞掉。
-		q = q.Where("(user_id = ? OR id IN ?)", uid, ids)
-	} else {
-		q = q.Where("user_id = ?", uid)
-	}
+	q := ScopeBooks(database.DB.Where("is_archived = ?", false), uid, ids)
 	q.Order("is_default DESC, sort ASC, id DESC").Find(&books)
 
 	// 标注共享来源与当前用户在其中的角色，供前端区分「我的 / 共享」

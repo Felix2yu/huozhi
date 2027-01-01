@@ -161,7 +161,7 @@ func toolErrorf(format string, a ...any) error { return fmt.Errorf(format, a...)
 // Books 按名称/ID 解析账本，返回全部匹配项
 func (r *Resolver) Books(name string) ([]candidate, error) {
 	var list []models.Book
-	q := handlers.ScopeByBooks(database.DB.Model(&models.Book{}), r.UID, r.BookIDs)
+	q := handlers.ScopeBooks(database.DB.Model(&models.Book{}), r.UID, r.BookIDs)
 	q = q.Where("is_archived = ?", false)
 	if id, ok := asID(name); ok {
 		q = q.Where("id = ?", id)
@@ -231,7 +231,7 @@ func (r *Resolver) DefaultBook(name string) (models.Book, error) {
 		}
 		return book, nil
 	}
-	q := handlers.ScopeByBooks(database.DB.Model(&models.Book{}), r.UID, r.BookIDs).Where("is_archived = ?", false)
+	q := handlers.ScopeBooks(database.DB.Model(&models.Book{}), r.UID, r.BookIDs).Where("is_archived = ?", false)
 	if err := q.Order("is_default DESC, sort ASC, id ASC").First(&book).Error; err != nil {
 		return book, toolErrorf("当前用户还没有账本，请先在应用里创建一个账本")
 	}

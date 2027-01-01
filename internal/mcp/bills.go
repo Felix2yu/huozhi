@@ -75,7 +75,7 @@ func bookNames(uid uint, ids []uint) map[uint]string {
 		return out
 	}
 	var books []models.Book
-	handlers.ScopeByBooks(database.DB.Model(&models.Book{}), uid, ids).
+	handlers.ScopeBooks(database.DB.Model(&models.Book{}), uid, ids).
 		Select("id", "name").Where("id IN ?", uniqueIDs(ids)).Find(&books)
 	for _, b := range books {
 		out[b.ID] = b.Name
@@ -1003,7 +1003,7 @@ func categoryNamesOf(uid uint, bookIDs []uint, ids []uint) map[uint]string {
 func handleListBooks(ctx context.Context, uid uint, args map[string]any) (any, error) {
 	r := newResolver(uid)
 	var list []models.Book
-	handlers.ScopeByBooks(database.DB.Model(&models.Book{}), uid, r.BookIDs).
+	handlers.ScopeBooks(database.DB.Model(&models.Book{}), uid, r.BookIDs).
 		Where("is_archived = ?", false).
 		Order("is_default DESC, sort ASC, id ASC").Find(&list)
 	type bookView struct {

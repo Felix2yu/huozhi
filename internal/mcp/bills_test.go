@@ -298,14 +298,17 @@ func TestSearchTransactions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 三笔：本月餐饮 35.5、上月餐饮 100、本月收入 8000
+	// 三笔：本月餐饮 35.5、较早餐饮 100、本月收入 8000。
+	// 较早那笔固定取 40 天前，避免 AddDate(0,-1,0) 在月末归一化回本月
+	// （如 3/31 减 1 月得到 3/3），也确保它落在最近 30 天之外。
+	early := time.Now().AddDate(0, 0, -40)
 	mustCreate(t, uid, dto.CreateTransactionRequest{
 		BookID: bookID, Type: "expense", Amount: 35.5, CategoryID: cat, AccountID: acc,
 		TxDate: dto.FlexDate{Time: time.Now()}, Description: "午餐 星巴克",
 	})
 	mustCreate(t, uid, dto.CreateTransactionRequest{
 		BookID: bookID, Type: "expense", Amount: 100, CategoryID: cat, AccountID: acc,
-		TxDate: dto.FlexDate{Time: time.Now().AddDate(0, -1, 0)}, Description: "上月聚餐",
+		TxDate: dto.FlexDate{Time: early}, Description: "较早聚餐",
 	})
 	mustCreate(t, uid, dto.CreateTransactionRequest{
 		BookID: bookID, Type: "income", Amount: 8000, CategoryID: 0, AccountID: acc,
@@ -331,7 +334,7 @@ func TestSearchTransactions(t *testing.T) {
 	}
 	m = mustMap(t, res)
 	if m["total"].(float64) != 2 {
-		t.Errorf("最近30天应为 2 笔（本月两笔，上月那笔已过期），got %v", m["total"])
+		t.Errorf("最近30天应为 2 笔（本月两笔，较早那笔已过期），got %v", m["total"])
 	}
 
 	// 关键词
@@ -352,6 +355,27 @@ func TestSearchTransactions(t *testing.T) {
 	m = mustMap(t, res)
 	if m["total"].(float64) != 2 {
 		t.Errorf("min_amount=50 应命中 100 与 8000 两笔，got %v", m["total"])
+	}
+
+	// 账本按名称解析与 book_name 回填（Book 表可见范围必须按 id 过滤，
+	// 误用 ScopeByBooks 会生成 book_id 列导致 SQL 报错）
+	res, err = call(t, s, uid, "search_transactions", map[string]any{"book": "默认账本"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = mustMap(t, res)
+	if m["total"].(float64) != 3 {
+		t.Errorf("按账本名筛选应为 3 笔，got %v", m["total"])
+	}
+	txs, _ := m["transactions"].([]any)
+	if len(txs) == 0 {
+		t.Fatal("按账本名筛选未返回明细")
+	}
+	for _, it := range txs {
+		row := mustMap(t, it)
+		if row["book_name"] != "默认账本" {
+			t.Errorf("book_name = %v, want 默认账本", row["book_name"])
+		}
 	}
 }
 
