@@ -54,6 +54,15 @@ func ScopeByBooks(q *gorm.DB, uid uint, ids []uint) *gorm.DB {
 	return q.Where("(user_id = ? OR book_id IN ?)", uid, ids)
 }
 
+// ScopeBooks 是 Book 表专用的可见范围：本人创建的账本以 user_id 归属，
+// 共享账本以 id 标识（Book 表没有 book_id 列，不能套用 ScopeByBooks）。
+func ScopeBooks(q *gorm.DB, uid uint, ids []uint) *gorm.DB {
+	if len(ids) == 0 {
+		return q.Where("user_id = ?", uid)
+	}
+	return q.Where("(user_id = ? OR id IN ?)", uid, ids)
+}
+
 // CanWriteBookFor 是否对某账本有写权限（owner 或 editor 成员）。
 func CanWriteBookFor(uid uint, ids []uint, bookID uint) bool {
 	if bookID == 0 {
