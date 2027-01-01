@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
 	formatMoney,
 	formatShortMoney,
@@ -86,6 +86,10 @@ function localDateStr(d: Date): string {
 }
 
 describe('formatRelativeDate', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	it('今天', () => {
 		const today = localDateStr(new Date());
 		expect(formatRelativeDate(today)).toBe('今天');
@@ -104,11 +108,12 @@ describe('formatRelativeDate', () => {
 	});
 
 	it('今年的日期', () => {
-		const thisYear = new Date();
-		thisYear.setMonth(thisYear.getMonth() - 1);
-		const dateStr = localDateStr(thisYear);
-		const result = formatRelativeDate(dateStr);
-		expect(result).toMatch(/^\d{2}-\d{2}$/);
+		// 固定「现在」为年中，避免真实时间的「上个月」在 1 月跨到去年，
+		// 使今年的日期退化成 YYYY-MM-DD（跨年当天必挂）。
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
+		expect(formatRelativeDate('2026-05-20')).toBe('05-20');
+		expect(formatRelativeDate('2025-12-31')).toBe('2025-12-31');
 	});
 });
 
